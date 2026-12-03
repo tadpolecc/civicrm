@@ -1293,16 +1293,15 @@ class CRM_Core_Form extends HTML_QuickForm_Page {
    * @return string
    */
   public function getTemplateFileName() {
-    // TODO: Why is this bit missing from `CRM_Core_Page::getTemplateFileName`?
-    $ext = CRM_Extension_System::singleton()->getMapper();
-    if ($ext->isExtensionClass(CRM_Utils_System::getClassName($this))) {
-      $filename = $ext->getTemplateName(CRM_Utils_System::getClassName($this));
-      $tplname = $ext->getTemplatePath(CRM_Utils_System::getClassName($this)) . DIRECTORY_SEPARATOR . $filename;
+    // TODO: Remove this legacy extension support in 6.26
+    $className = get_class($this);
+    if (!str_starts_with($className, 'CRM_') && !str_contains($className, '\\')) {
+      $ext = CRM_Extension_System::singleton()->getMapper();
+      if ($ext->isExtensionClass($className) && $ext->getLegacyExtensionPath($ext->classToKey($className), 'report') !== NULL) {
+        return $ext->getTemplatePath($className) . DIRECTORY_SEPARATOR . $ext->getTemplateName($className);
+      }
     }
-    else {
-      $tplname = CRM_Utils_System::getTemplateForClass($this);
-    }
-    return $tplname;
+    return CRM_Utils_System::getTemplateForClass($this);
   }
 
   /**
@@ -1645,7 +1644,7 @@ class CRM_Core_Form extends HTML_QuickForm_Page {
       return 'delete';
     }
     // If you get this exception try adding more cases above.
-    throw new CRM_Core_Exception("Cannot determine api action for " . get_class($this) . '.' . 'CRM_Core_Action "' . CRM_Core_Action::description($action) . '" not recognized.');
+    throw new CRM_Core_Exception("Cannot determine api action for " . get_class($this) . '.CRM_Core_Action "' . CRM_Core_Action::description($action) . '" not recognized.');
   }
 
   /**
@@ -2233,6 +2232,7 @@ class CRM_Core_Form extends HTML_QuickForm_Page {
    * @param $mainEntityId
    *   Whatever the _contactId or _entityId is set to (typically the main entity being edited by the form).
    * @return array
+   *   Array of filters keyed by field name
    */
   public static function autocompleteFilters($mainEntityId = NULL): array {
     return [];

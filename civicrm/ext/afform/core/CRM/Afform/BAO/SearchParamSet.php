@@ -3,7 +3,7 @@ use Civi\Api4\Event\AuthorizeRecordEvent;
 use Civi\Core\Attribute\CiviEventListener;
 use CRM_Afform_ExtensionUtil as E;
 
-class CRM_Afform_BAO_SearchParamSet extends CRM_Afform_DAO_SearchParamSet implements \Civi\Core\HookInterface {
+class CRM_Afform_BAO_SearchParamSet extends CRM_Afform_DAO_SearchParamSet {
   use CRM_Core_OwnershipAccessTrait;
 
   protected static function getOwnerContactIdField(): string {
@@ -36,7 +36,8 @@ class CRM_Afform_BAO_SearchParamSet extends CRM_Afform_DAO_SearchParamSet implem
   /**
    * A parameter set is written only by someone who may open its form.
    */
-  public static function self_civi_api4_authorizeRecord(AuthorizeRecordEvent $e): void {
+  #[CiviEventListener(event: 'civi.api4.authorizeRecord::{self}')]
+  public static function checkFormAccessAuthorizeRecord(AuthorizeRecordEvent $e): void {
     $record = $e->getRecord();
     $formNames = array_filter([
       $record['afform_name'] ?? NULL,

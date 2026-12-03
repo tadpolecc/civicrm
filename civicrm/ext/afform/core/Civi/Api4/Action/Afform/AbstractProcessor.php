@@ -822,6 +822,11 @@ abstract class AbstractProcessor extends \Civi\Api4\Generic\AbstractAction {
         $values['fields'] = $this->getForcedDefaultValues($entity['fields']) +
           array_intersect_key($values['fields'] ?? [], $submittableFields) +
           $this->getHiddenDefaultValues($entity['fields']);
+        // Pass through per-slot "extra" field values (from a repeating fieldset only).
+        // These do not correspond to entity fields, so they are not schema-filtered;
+        // they travel alongside 'fields' for submit subscribers to read from
+        // $record['extras']. processGenericEntity only touches $record['fields'],
+        // so extras sit harmlessly beside it and need not be stripped.
         if (empty($entity['af-repeat']) || !isset($values['extras']) || !is_array($values['extras'])) {
           unset($values['extras']);
         }
@@ -849,9 +854,7 @@ abstract class AbstractProcessor extends \Civi\Api4\Generic\AbstractAction {
         $values['joins'] = array_intersect_key($values['joins'] ?? [], $entity['joins'] ?? []);
         foreach ($values['joins'] as $joinEntity => &$joinValues) {
           // Only accept values from join fields on the form
-          $idField = CoreUtil::getIdFieldName($joinEntity);
-          $allowedFields = $this->getSubmittableFields($entity['joins'][$joinEntity]['fields'] ?? []);
-          $allowedFields[$idField] = TRUE;
+          $allowedFields = $this->getAllowedJoinFields($entity['joins'][$joinEntity]);
           $fileFields = $this->getFileFields($joinEntity, $allowedFields);
           // Enforce the limit set by join[max]
           $joinValues = array_slice($joinValues, 0, $entity['joins'][$joinEntity]['max'] ?? NULL);

@@ -15,7 +15,6 @@
  * @copyright CiviCRM LLC https://civicrm.org/licensing
  */
 
-use Civi\Api4\ContributionSoft;
 use Civi\Api4\Membership;
 use Civi\Api4\OptionValue;
 use Civi\Api4\Order;
@@ -103,9 +102,21 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
   public $_groupTree;
 
   /**
+   * The renewal's newly-calculated start date, set in submit() - not yet
+   * saved to the membership at the point the contribution is created.
+   *
+   * @var string|null
+   */
+  private ?string $renewalStartDate = NULL;
+
+  /**
    * Set entity fields to be assigned to the form.
    */
   protected function setEntityFields() {
+  }
+
+  protected function getRevenueRecognitionStartDate(): ?string {
+    return $this->renewalStartDate;
   }
 
   /**
@@ -490,8 +501,6 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     $this->_params['total_amount'] = $this->_params['total_amount'] ?? CRM_Core_DAO::getFieldValue('CRM_Member_DAO_MembershipType', $this->getMembershipTypeID(), 'minimum_fee');
     $contributionRecurID = NULL;
     $this->assign('receiptType', 'membership renewal');
-    $this->_params['currencyID'] = CRM_Core_Config::singleton()->defaultCurrency;
-    $this->_params['invoice_id'] = $this->getInvoiceID();
 
     if ($this->getSubmittedValue('send_receipt')) {
       $this->_params['receipt_date'] = $now;
@@ -501,26 +510,11 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     }
 
     if ($this->_mode) {
-      $this->_params['register_date'] = $now;
-      $this->_params['description'] = ts("Contribution submitted by a staff person using member's credit card for renewal");
-      $this->_params['amount'] = $this->_params['total_amount'];
-
-      // at this point we've created a contact and stored its address etc
-      // all the payment processors expect the name and address to be in the passed params
-      // so we copy stuff over to first_name etc.
-      // @todo - probably do not need to add in _params - just need to check what we added above.
-      $paymentParams = $this->prepareParamsForPaymentProcessor($this->getSubmittedValues()) + $this->_params;
-      if ($this->getSubmittedValue('send_receipt')) {
-        $paymentParams['email'] = $this->_contributorEmail;
-      }
-
-      $paymentParams['contactID'] = $this->_contributorContactID;
-
-      CRM_Core_Payment_Form::mapParams(NULL, $this->_params, $paymentParams, TRUE);
+      $paymentParams = $this->getPaymentParams();
 
       if (!empty($this->_params['auto_renew'])) {
 
-        $contributionRecurParams = $this->processRecurringContribution([
+        $contributionRecurID = $this->processRecurringContribution([
           'contact_id' => $this->_contributorContactID,
           'amount' => $this->_params['total_amount'],
           'contribution_status_id' => 'Pending',
@@ -529,16 +523,13 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
           'is_email_receipt' => (bool) $this->getSubmittedValue('send_receipt'),
           'payment_instrument_id' => $this->getPaymentInstrumentID(),
           'invoice_id' => $this->getInvoiceID(),
-        ], $paymentParams['membership_type_id'][1]);
+        ], $this->getMembershipTypeID())['contributionRecurID'];
 
-        $contributionRecurID = $contributionRecurParams['contributionRecurID'];
-        $paymentParams = array_merge($paymentParams, $contributionRecurParams);
+        $paymentParams['contributionRecurID'] = $contributionRecurID;
+        $paymentParams['is_recur'] = TRUE;
       }
 
-      $paymentParams['invoiceID'] = $paymentParams['invoice_id'];
-
       $payment = $this->_paymentProcessor['object'];
-      $paymentParams['currency'] = $this->getCurrency();
       $payment->setBackOffice(TRUE);
       $result = $payment->doPayment($paymentParams);
       $this->_params = array_merge($this->_params, $result);
@@ -551,9 +542,6 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
 
     $pending = ($this->_params['contribution_status_id'] == CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Pending'));
 
-    // if contribution status is pending then set pay later
-    $this->_params['is_pay_later'] = $pending;
-
     $membershipValues = [
       'membership_type_id' => $this->getMembershipTypeID(),
       'modified_id' => $this->_contactID,
@@ -565,6 +553,7 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     }
     // Paylater/IPN renewals are renewed when the payment completes - CRM-4556.
     $renewalDates = $pending ? [] : $this->getRenewalDates();
+    $this->renewalStartDate = $renewalDates['start_date'] ?? NULL;
 
     if (!empty($this->_params['record_contribution']) || $this->_mode) {
       $this->setContributionID($this->saveOrder($membershipValues, $renewalDates, $pending, $contributionRecurID));
@@ -579,6 +568,30 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     if ($this->getSubmittedValue('send_receipt')) {
       $this->sendReceipt();
     }
+  }
+
+  /**
+   * @return string
+   */
+  protected function getPaymentDescription(): string {
+    return ts("Contribution submitted by a staff person using member's credit card for renewal");
+  }
+
+  /**
+   * @return int|null
+   * @throws \CRM_Core_Exception
+   */
+  protected function getFrequencyInterval(): ?int {
+    $interval = $this->getMembershipTypeValue('duration_interval');
+    return $interval ? (int) $interval : NULL;
+  }
+
+  /**
+   * @return string|null
+   * @throws \CRM_Core_Exception
+   */
+  protected function getFrequencyUnit(): ?string {
+    return $this->getMembershipTypeValue('duration_unit');
   }
 
   /**
@@ -599,9 +612,6 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
    * @throws \CRM_Core_Exception
    */
   private function saveOrder(array $membershipValues, array $renewalDates, bool $pending, ?int $contributionRecurID): int {
-    [$userName] = CRM_Contact_BAO_Contact_Location::getEmailDetails(CRM_Core_Session::singleton()->get('userID'));
-    $userName = htmlentities((string) $userName);
-
     foreach ($this->getOrder()->getLineItems() as $index => $lineItem) {
       if (($lineItem['entity_id'] ?? NULL) != $this->getMembershipID()) {
         continue;
@@ -620,29 +630,12 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     $contribution = Order::create(FALSE)
       ->setContributionValues($this->getContributionValues() + [
         'contact_id' => $this->_contributorContactID,
-        'financial_type_id' => $this->getFinancialTypeID(),
-        'source' => "{$this->getMembershipTypeValue('name')} Membership: Offline membership renewal (by {$userName})",
-        'is_pay_later' => $pending,
-        'check_number' => $this->_params['check_number'] ?? NULL,
-        'trxn_id' => $this->_params['trxn_id'] ?? NULL,
         'contribution_recur_id' => $contributionRecurID,
-        'revenue_recognition_date' => $this->getDeferredRevenueRecognitionDate($renewalDates['start_date'] ?? NULL) ?: NULL,
         'contribution_status_id:name' => 'Pending',
       ])
       ->setLineItems($this->order->getLineItemsForV4OrderApi())
       ->execute()->single();
-
-    if ($this->_contributorContactID != $this->_contactID && !empty($this->_params['soft_credit_type_id'])) {
-      ContributionSoft::create(FALSE)
-        ->setValues([
-          'contribution_id' => $contribution['id'],
-          'contact_id' => $this->_contactID,
-          'soft_credit_type_id' => $this->_params['soft_credit_type_id'],
-          'amount' => $contribution['total_amount'],
-          'currency' => $contribution['currency'],
-        ])
-        ->execute();
-    }
+    $this->createSoftCredit($contribution['id']);
 
     if (!$pending) {
       Payment::create(FALSE)
@@ -656,7 +649,7 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
           'payment_instrument_id' => $this->getPaymentInstrumentID(),
           'trxn_id' => $this->_params['trxn_id'] ?? NULL,
           'fee_amount' => $this->_params['fee_amount'] ?? NULL,
-          'check_number' => $this->_params['check_number'] ?? NULL,
+          'check_number' => $this->getSubmittedValue('check_number'),
           'card_type_id' => $this->getCardTypeID(),
           'pan_truncation' => $this->getPanTruncation(),
         ])
@@ -671,30 +664,6 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
    * @throws \CRM_Core_Exception
    */
   protected function sendReceipt() {
-    $receiptFrom = $this->_params['from_email_address'];
-    //get the group Tree
-    $this->_groupTree = CRM_Core_BAO_CustomGroup::getTree('Membership', NULL, $this->_id, FALSE, $this->getMembershipTypeID());
-
-    // retrieve custom data
-    $customFields = $customValues = $fo = [];
-    foreach ($this->_groupTree as $groupID => $group) {
-      if ($groupID === 'info') {
-        continue;
-      }
-      foreach ($group['fields'] as $k => $field) {
-        $field['title'] = $field['label'];
-        $customFields["custom_{$k}"] = $field;
-      }
-    }
-    $members = [['member_id', '=', $this->getMembershipID(), 0, 0]];
-    // check whether its a test drive
-    if ($this->_mode === 'test') {
-      $members[] = ['member_test', '=', 1, 0, 0];
-    }
-    CRM_Core_BAO_UFGroup::getValues($this->_contactID, $customFields, $customValues, FALSE, $members);
-
-    $this->assign('customValues', $customValues);
-
     if ($this->_mode) {
       $this->assign('address', CRM_Utils_Address::getFormattedBillingAddressFieldsFromParameters($this->_params));
 
@@ -710,7 +679,7 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
     [$this->isMailSent] = CRM_Core_BAO_MessageTemplate::sendTemplate(
       [
         'workflow' => 'membership_offline_receipt',
-        'from' => $receiptFrom,
+        'from' => $this->getSubmittedValue('from_email_address'),
         'toName' => $this->_contributorDisplayName,
         'toEmail' => $this->_contributorEmail,
         'isTest' => $this->_mode === 'test',
@@ -765,6 +734,20 @@ class CRM_Member_Form_MembershipRenewal extends CRM_Member_Form {
       'end_date' => $renewalDates['end_date'] ?? NULL,
       'start_date' => $currentMembership['status_id.is_current_member'] ? $currentMembership['start_date'] : ($renewalDates['start_date'] ?? NULL),
     ] + $dates;
+  }
+
+  /**
+   * Get the source to record against the contribution.
+   *
+   * @return string
+   */
+  protected function getSource(): string {
+    if ($this->getSubmittedValue('source')) {
+      return $this->getSubmittedValue('source');
+    }
+    [$userName] = CRM_Contact_BAO_Contact_Location::getEmailDetails(CRM_Core_Session::singleton()->get('userID'));
+    $userName = htmlentities((string) $userName);
+    return "{$this->getMembershipTypeValue('name')} Membership: Offline membership renewal (by {$userName})";
   }
 
 }

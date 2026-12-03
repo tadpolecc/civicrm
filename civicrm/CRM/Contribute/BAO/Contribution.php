@@ -1,12 +1,13 @@
 <?php
+use Civi\Core\Attribute\CiviEventListener;
 /*
- +--------------------------------------------------------------------+
- | Copyright CiviCRM LLC. All rights reserved.                        |
- |                                                                    |
- | This work is published under the GNU AGPLv3 license with some      |
- | permitted exceptions and without any warranty. For full license    |
- | and copyright information, see https://civicrm.org/licensing       |
- +--------------------------------------------------------------------+
++--------------------------------------------------------------------+
+| Copyright CiviCRM LLC. All rights reserved.                        |
+|                                                                    |
+| This work is published under the GNU AGPLv3 license with some      |
+| permitted exceptions and without any warranty. For full license    |
+| and copyright information, see https://civicrm.org/licensing       |
++--------------------------------------------------------------------+
  */
 
 use Civi\Api4\Activity;
@@ -28,7 +29,7 @@ use Civi\Order\Event\OrderCompleteEvent;
  * @package CRM
  * @copyright CiviCRM LLC https://civicrm.org/licensing
  */
-class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution implements Civi\Core\HookInterface {
+class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution {
 
   /**
    * Static field for all the contribution information that we can potentially import
@@ -129,23 +130,21 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
 
     //set defaults in create mode
     if (!$contributionID) {
-      CRM_Core_DAO::setCreateDefaults($params, self::getDefaults());
+      $params['payment_instrument_id'] = empty($params['payment_instrument_id']) ? self::getDefaultPaymentInstrumentID() : $params['payment_instrument_id'];
+      $params['contribution_status_id'] = empty($params['contribution_status_id']) ? CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Completed') : $params['contribution_status_id'];
+      $params['receive_date'] = empty($params['receive_date']) ? date('Y-m-d H:i:s') : $params['receive_date'];
+    }
+    $previousContributionStatus = NULL;
+    if ($contributionID) {
+      $params['prevContribution'] = self::getOriginalContribution($contributionID);
+      $previousContributionStatus = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', (int) $params['prevContribution']->contribution_status_id);
     }
 
-    $contributionStatusID = $params['contribution_status_id'] ?? NULL;
-    if (CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', (int) $contributionStatusID) === 'Partially paid' && empty($params['is_post_payment_create'])) {
+    $contributionStatusID = (int) ($params['contribution_status_id'] ?? $params['prevContribution']->contribution_status_id);
+    $contributionStatus = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $contributionStatusID);
+    if ($previousContributionStatus !== $contributionStatus && CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', (int) $contributionStatusID) === 'Partially paid' && empty($params['is_post_payment_create'])) {
       CRM_Core_Error::deprecatedFunctionWarning('Setting status to partially paid other than by using Payment.create is deprecated and unreliable');
     }
-    if (!$contributionStatusID) {
-      // Since the fee amount is expecting this (later on) ensure it is always set.
-      // It would only not be set for an update where it is unchanged.
-      $params['contribution_status_id'] = Contribution::get(FALSE)
-        ->addSelect('contribution_status_id')
-        ->addWhere('id', '=', $contributionID)
-        ->execute()
-        ->first()['contribution_status_id'] ?? NULL;
-    }
-    $contributionStatus = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', (int) $params['contribution_status_id']);
 
     if (!$contributionID
       && !empty($params['membership_id'])
@@ -166,15 +165,13 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
 
     $previousLineItems = [];
     if ($contributionID) {
-      $params['prevContribution'] = self::getOriginalContribution($contributionID);
       $order = new CRM_Financial_BAO_Order();
       $order->setExistingContributionID($contributionID);
       $previousLineItems = $order->getLineItems();
     }
-    $previousContributionStatus = ($contributionID && !empty($params['prevContribution'])) ? CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', (int) $params['prevContribution']->contribution_status_id) : NULL;
 
     if ($contributionID && !empty($params['revenue_recognition_date'])
-      && !($previousContributionStatus === 'Pending')
+      && !in_array($previousContributionStatus, ['Pending', 'In Progress'], TRUE)
       && !self::allowUpdateRevenueRecognitionDate($contributionID)
     ) {
       unset($params['revenue_recognition_date']);
@@ -275,6 +272,8 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
         // https://github.com/civicrm/civicrm-core/pull/14673
         $financialProcessor = new CRM_Contribute_BAO_FinancialProcessor($params['prevContribution'] ?? NULL, $contribution, $previousLineItems, reset($params['line_item']), $params);
         $financialProcessor->recordFinancialAccounts($params);
+        unset($params['line_item']);
+        unset($params['trxnParams']);
       }
     }
 
@@ -380,25 +379,15 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
     if (empty($params['contribution_recur_id']) && empty($params['prevContribution']->contribution_recur_id)) {
       return FALSE;
     }
-    if ($params['prevContribution']->contribution_status_id == CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Pending')) {
+    $previousStatus = CRM_Core_PseudoConstant::getName(
+      'CRM_Contribute_BAO_Contribution',
+      'contribution_status_id',
+      (int) $params['prevContribution']->contribution_status_id
+    );
+    if (in_array($previousStatus, ['Pending', 'In Progress'], TRUE)) {
       return TRUE;
     }
     return FALSE;
-  }
-
-  /**
-   * Get defaults for new entity.
-   *
-   * @return array
-   */
-  public static function getDefaults() {
-    return [
-      'payment_instrument_id' => key(CRM_Core_OptionGroup::values('payment_instrument',
-        FALSE, FALSE, FALSE, 'AND is_default = 1')
-      ),
-      'contribution_status_id' => CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Completed'),
-      'receive_date' => date('Y-m-d H:i:s'),
-    ];
   }
 
   /**
@@ -662,7 +651,7 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
       );
 
       $financialType = CRM_Contribute_PseudoConstant::financialType($contribution->financial_type_id);
-      $title = CRM_Contact_BAO_Contact::displayName($contribution->contact_id) . ' - (' . CRM_Utils_Money::format($contribution->total_amount, $contribution->currency) . ' ' . ' - ' . $financialType . ')';
+      $title = CRM_Contact_BAO_Contact::displayName($contribution->contact_id) . ' - (' . CRM_Utils_Money::format($contribution->total_amount, $contribution->currency) . '  - ' . $financialType . ')';
 
       $recentOther = [];
       if (CRM_Core_Permission::checkActionPermission('CiviContribute', CRM_Core_Action::UPDATE)) {
@@ -698,6 +687,7 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
    *
    * @throws \CRM_Core_Exception
    */
+  #[CiviEventListener(event: 'hook_civicrm_pre::{self}')]
   public static function self_hook_civicrm_pre(PreEvent $event): void {
     if ($event->action === 'create') {
 
@@ -732,6 +722,7 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
    *
    * @throws \CRM_Core_Exception
    */
+  #[CiviEventListener(event: 'hook_civicrm_post::{self}')]
   public static function self_hook_civicrm_post(PostEvent $event): void {
     if ($event->action === 'edit') {
       CRM_Contribute_BAO_ContributionRecur::updateOnTemplateUpdated($event->object);
@@ -2092,6 +2083,15 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
   }
 
   /**
+   * @return int|null
+   */
+  public static function getDefaultPaymentInstrumentID(): ?int {
+    return key(CRM_Core_OptionGroup::values('payment_instrument',
+      FALSE, FALSE, FALSE, 'AND is_default = 1')
+    );
+  }
+
+  /**
    * Create array of message information - ie. return html version, txt
    * version, to field
    *
@@ -2210,21 +2210,7 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
     }
 
     if ($participantID) {
-      $eventParams = ['id' => $eventID];
-      $values['event'] = [];
-
-      CRM_Event_BAO_Event::retrieve($eventParams, $values['event']);
-
-      // @todo set this in is_email_receipt, based on $this->_relatedObjects.
-      if ($values['event']['is_email_confirm']) {
-        $values['is_email_receipt'] = 1;
-      }
-
-      if ($contributionID) {
-        $values['contributionId'] = $contributionID;
-      }
-
-      return CRM_Event_BAO_Event::sendMail($contactID, $values,
+      return CRM_Event_BAO_Event::sendMail(NULL, $values,
         $participantID, $this->is_test, $returnMessageText
       );
     }
@@ -2379,7 +2365,6 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
     $template->assign('is_recur', !empty($this->contribution_recur_id));
 
     if ($this->_component === 'event') {
-      $template->assign('event', $values['event']);
       $template->assign('participant', $values['participant']);
 
       $isTest = $this->is_test;
@@ -2390,12 +2375,7 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
       if (count($additionalIDs)) {
         //set additionalParticipant true
         foreach ($additionalIDs as $participantID) {
-          //to change the status pending to completed
-          $additional = new CRM_Event_DAO_Participant();
-          $additional->id = $participantID;
-          $additional->find(TRUE);
-          $contactID = (int) $additional->contact_id;
-          CRM_Event_BAO_Event::sendMail($contactID, $values, $participantID, $isTest, $returnMessageText);
+          CRM_Event_BAO_Event::sendMail(NULL, $values, $participantID, $isTest, $returnMessageText);
         }
       }
     }
@@ -2417,6 +2397,46 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
   }
 
   /**
+   * Is changing from the old to the new contribution status a permitted transition.
+   *
+   * True whenever either status is a site-defined (non-reserved) status - the
+   * core transition table below only constrains movement between two core
+   * statuses - or the new status is in that table's list of valid transitions
+   * for the old one.
+   *
+   * This is the single source of truth for which core-to-core status changes
+   * are valid - both checkStatusValidation() (which throws) and
+   * CRM_Contribute_Form_Contribution::getAvailableContributionStatuses()
+   * (which filters the status-change dropdown) call this, so the two can't
+   * drift apart again.
+   *
+   * @param int $oldContributionStatusID
+   * @param int $newContributionStatusID
+   *
+   * @return bool
+   */
+  public static function isValidStatusTransition(int $oldContributionStatusID, int $newContributionStatusID): bool {
+    $contributionStatuses = array_column(\Civi::entity('Contribution')->getOptions('contribution_status_id'), NULL, 'id');
+    if (empty($contributionStatuses[$newContributionStatusID]['is_reserved'])
+      || empty($contributionStatuses[$oldContributionStatusID]['is_reserved'])
+    ) {
+      return TRUE;
+    }
+    $checkStatus = [
+      'Cancelled' => ['Completed', 'Refunded'],
+      'Completed' => ['Cancelled', 'Refunded', 'Chargeback', 'Partially paid', 'Pending refund'],
+      'Pending' => ['Cancelled', 'Completed', 'Failed', 'In Progress', 'Partially paid'],
+      'In Progress' => ['Cancelled', 'Completed', 'Failed'],
+      'Refunded' => ['Cancelled', 'Completed'],
+      'Partially paid' => ['Completed', 'Refunded'],
+      'Pending refund' => ['Completed', 'Refunded'],
+      'Failed' => ['Pending'],
+    ];
+    $validNewStatues = $checkStatus[$contributionStatuses[$oldContributionStatusID]['name']] ?? [];
+    return in_array($contributionStatuses[$newContributionStatusID]['name'], $validNewStatues, TRUE);
+  }
+
+  /**
    * Check status validation on update of a contribution.
    *
    * @param array $oldContributionValues
@@ -2428,34 +2448,11 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
    * @throws \CRM_Core_Exception
    */
   public static function checkStatusValidation(array $oldContributionValues, array $newContributionValues): void {
-    $contributionStatuses = array_column(\Civi::entity('Contribution')->getOptions('contribution_status_id'), NULL, 'id');
-    $newContributionStatusName = $contributionStatuses[$newContributionValues['contribution_status_id']]['name'];
-    $oldContributionStatusName = $contributionStatuses[$oldContributionValues['contribution_status_id']]['name'];
-    if (empty($contributionStatuses[$newContributionValues['contribution_status_id']]['is_reserved'])) {
-      // Allow transitioning to a custom status from any normal/reserved status
-      return;
-    }
-    if (empty($contributionStatuses[$oldContributionValues['contribution_status_id']]['is_reserved'])) {
-      // Allow transitioning from a custom status to any normal/reserved status
-      return;
-    }
-
-    $checkStatus = [
-      'Cancelled' => ['Completed', 'Refunded'],
-      'Completed' => ['Cancelled', 'Refunded', 'Chargeback', 'Partially paid', 'Pending refund'],
-      'Pending' => ['Cancelled', 'Completed', 'Failed', 'Partially paid'],
-      'In Progress' => ['Cancelled', 'Completed', 'Failed'],
-      'Refunded' => ['Cancelled', 'Completed'],
-      'Partially paid' => ['Completed', 'Refunded'],
-      'Pending refund' => ['Completed', 'Refunded'],
-      'Failed' => ['Pending'],
-    ];
-    $validNewStatues = $checkStatus[$oldContributionStatusName] ?? [];
-
-    if (!in_array($newContributionStatusName, $validNewStatues, TRUE)) {
+    if (!self::isValidStatusTransition((int) $oldContributionValues['contribution_status_id'], (int) $newContributionValues['contribution_status_id'])) {
+      $contributionStatuses = array_column(\Civi::entity('Contribution')->getOptions('contribution_status_id'), NULL, 'id');
       throw new CRM_Core_Exception(ts('Cannot change contribution status from %1 to %2.', [
-        1 => $oldContributionStatusName,
-        2 => $newContributionStatusName,
+        1 => $contributionStatuses[$oldContributionValues['contribution_status_id']]['name'],
+        2 => $contributionStatuses[$newContributionValues['contribution_status_id']]['name'],
       ]));
     }
   }
@@ -2876,7 +2873,7 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
     }
 
     $participantPayments = civicrm_api3('ParticipantPayment', 'get', ['contribution_id' => $contributionID, 'return' => 'participant_id', 'sequential' => 1])['values'];
-    if (!empty($participantPayments) && empty($input['IAmAHorribleNastyBeyondExcusableHackInTheCRMEventFORMTaskClassThatNeedsToBERemoved']) && !$disableActionsOnCompleteOrder) {
+    if (!empty($participantPayments) && !$disableActionsOnCompleteOrder) {
       foreach ($participantPayments as $participantPayment) {
         $participantParams['id'] = $participantPayment['participant_id'];
         $participantParams['status_id'] = 'Registered';
@@ -3157,7 +3154,7 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
         'weight' => 0,
       ];
     }
-    if ($contributionStatus !== 'Pending' && CRM_Core_Permission::check('refund contributions')) {
+    if (!in_array($contributionStatus, ['Pending', 'In Progress'], TRUE) && CRM_Core_Permission::check('refund contributions')) {
       $actionLinks[] = [
         'url' => 'civicrm/payment',
         'title' => ts('Record Refund'),
@@ -3381,14 +3378,6 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
    * @throws \CRM_Core_Exception
    */
   protected function loadEventMessageTemplateParams(int $eventID, int $participantID): array {
-
-    $eventParams = [
-      'id' => $eventID,
-    ];
-    $values = ['event' => []];
-
-    CRM_Event_BAO_Event::retrieve($eventParams, $values['event']);
-
     //get participant details
     $participantParams = [
       'id' => $participantID,
@@ -3397,16 +3386,6 @@ INNER JOIN civicrm_activity ON civicrm_activity_contact.activity_id = civicrm_ac
     $values['participant'] = [];
 
     CRM_Event_BAO_Participant::getValues($participantParams, $values['participant'], $participantIds);
-    $ufJoinParams = [
-      'entity_table' => 'civicrm_event',
-      'entity_id' => $eventID,
-      'module' => 'CiviEvent',
-    ];
-
-    [$custom_pre_id, $custom_post_ids] = CRM_Core_BAO_UFJoin::getUFGroupIds($ufJoinParams);
-
-    $values['custom_pre_id'] = $custom_pre_id;
-    $values['custom_post_id'] = $custom_post_ids;
 
     return $values;
   }

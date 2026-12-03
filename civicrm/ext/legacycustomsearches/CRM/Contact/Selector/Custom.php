@@ -115,23 +115,23 @@ class CRM_Contact_Selector_Custom extends CRM_Contact_Selector {
     $this->_formValues = $formValues;
 
     $ext = CRM_Extension_System::singleton()->getMapper();
-
-    if (!$ext->isExtensionKey($customSearchClass)) {
-      if ($ext->isExtensionClass($customSearchClass)) {
-        $customSearchFile = $ext->classToPath($customSearchClass);
+    if ($ext->isExtensionKey($customSearchClass)) {
+      $customSearchKey = $customSearchClass;
+      $customSearchClass = $ext->keyToClass($customSearchKey);
+      if (!class_exists($customSearchClass)) {
+        $customSearchFile = $ext->getLegacyExtensionPath($customSearchKey, 'search');
+        if ($customSearchFile !== NULL) {
+          require_once $customSearchFile;
+        }
+      }
+    }
+    elseif (is_string($customSearchClass) && preg_match('/\A[a-zA-Z0-9_\\\\]+\z/', $customSearchClass) && !class_exists($customSearchClass) && $ext->isExtensionClass($customSearchClass)) {
+      $customSearchFile = $ext->getLegacyExtensionPath($ext->classToKey($customSearchClass), 'search');
+      if ($customSearchFile !== NULL) {
         require_once $customSearchFile;
       }
-      else {
-        require_once str_replace('_', DIRECTORY_SEPARATOR, $customSearchClass) . '.php';
-      }
-      $this->_search = new $customSearchClass($formValues);
     }
-    else {
-      $fnName = $ext->keyToPath;
-      $customSearchFile = $fnName($customSearchClass, 'search');
-      $className = $ext->keyToClass($customSearchClass, 'search');
-      $this->_search = new $className($formValues);
-    }
+    $this->_search = new $customSearchClass($formValues);
   }
 
   /**

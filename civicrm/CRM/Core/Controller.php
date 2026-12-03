@@ -441,13 +441,15 @@ class CRM_Core_Controller extends HTML_QuickForm_Controller {
       else {
         $formName = CRM_Utils_String::getClassName($name);
       }
-
-      $ext = CRM_Extension_System::singleton()->getMapper();
-      if ($ext->isExtensionClass($className)) {
-        require_once $ext->classToPath($className);
-      }
-      else {
-        require_once str_replace('_', DIRECTORY_SEPARATOR, $className) . '.php';
+      // TODO: Remove this legacy extension support in 6.26
+      if (is_string($className) && preg_match('/\A[a-zA-Z0-9_\\\\]+\z/', $className) && !class_exists($className)) {
+        $ext = CRM_Extension_System::singleton()->getMapper();
+        if ($ext->isExtensionClass($className)) {
+          $classFile = $ext->getLegacyExtensionPath($ext->classToKey($className), 'report');
+          if ($classFile !== NULL) {
+            require_once $classFile;
+          }
+        }
       }
       $$stateName = new $className($stateMachine->find($className), $action, 'post', $formName);
       if ($title) {

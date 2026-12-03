@@ -22,5 +22,4 @@ return array(
     'CCL' => array($vendorDir . '/civicrm/composer-compile-lib'),
     'CA_Config' => array($vendorDir . '/totten/ca-config/src'),
     'Auth' => array($vendorDir . '/pear/auth_sasl'),
-    '' => array($vendorDir . '/pear/pear-core-minimal/src'),
 );

@@ -37,8 +37,29 @@
         // "extra" fields initially have no fieldName
         if (!this.fieldName) {
           isExtra = true;
-          $scope.dataProvider = this.afForm;
           this.fieldName = this.defn.name;
+          // Inside a repeating fieldset, bind to the repeat item's own per-slot
+          // extras store so each slot's extra fields are independent. Join
+          // repeats (getExtrasData() === null) and non-repeated extras fall
+          // back to the single form-level extras object.
+          const perSlotExtras = this.afRepeatItem && this.afRepeatItem.getExtrasData ? this.afRepeatItem.getExtrasData() : null;
+          if (perSlotExtras !== null) {
+            // Per-slot extras provider. An extra field inside a repeating
+            // fieldset stores into this slot's own `extras` bag (a sibling of
+            // `fields`/`joins` in the slot record) rather than the single
+            // form-level extras object, so each slot's extra fields are
+            // independent. We derive the provider from the real afRepeatItem so
+            // it keeps the same shape the rest of afField expects from a repeat
+            // provider (repeatIndex, afRepeat, outerRepeatItem, and
+            // `'repeatIndex' in dataProvider` all resolve through the
+            // prototype); only getFieldData is overridden, to target this
+            // slot's extras instead of its entity fields.
+            $scope.dataProvider = Object.create(this.afRepeatItem, {
+              getFieldData: {value: () => this.afRepeatItem.getExtrasData()}
+            });
+          } else {
+            $scope.dataProvider = this.afForm;
+          }
         } else {
           const closestController = $($element).closest('[af-fieldset],[af-join],[af-repeat-item]');
           $scope.dataProvider = closestController.is('[af-repeat-item]') ? this.afRepeatItem : this.afJoin || this.afFieldset;
@@ -133,6 +154,7 @@
         }
 
         // check for tokens in the default value
+        let tokenDefault;
         const tokens = this.afForm?.identifyTokens(this.defn.afform_default);
         if (tokens && tokens.size) {
           const calculateValueWatcher = $scope.$watchCollection(() => Object.values(this.afForm.getTokenValues(tokens)), () => {
@@ -141,8 +163,12 @@
               calculateValueWatcher();
               return;
             }
-            const calculatedValue = this.afForm.replaceTokens(this.defn.afform_default);
-            setValue(calculatedValue);
+            // A value the field got elsewhere, such as from a loaded record, is kept
+            const value = $scope.getSetValue();
+            if (tokenDefault !== undefined && value !== undefined && !angular.equals(value, tokenDefault)) {
+              return;
+            }
+            setTokenDefault();
           });
         }
 
@@ -239,16 +265,25 @@
           }
         }
 
+        function setTokenDefault() {
+          setValue(ctrl.afForm.replaceTokens(ctrl.defn.afform_default));
+          tokenDefault = angular.copy($scope.getSetValue());
+        }
+
         // Value precedence, lowest first: afform_default, stored value (first load only),
         // SearchParamSet, route params. On first load the routeParams watch applies the last two.
         function initializeValue(firstLoad) {
+          // Keep a value the field finds on load, e.g. prefilled before its af-if opened, or copied by af-repeat
+          if (firstLoad && $scope.dataProvider.getFieldData()[ctrl.fieldName] !== undefined) {
+            return;
+          }
           if (firstLoad && ctrl.afFieldset?.getStoredValue(ctrl.fieldName) !== undefined) {
             setValue(ctrl.afFieldset.getStoredValue(ctrl.fieldName));
           }
           // Set default value based on field defn
           else if ('afform_default' in ctrl.defn) {
             if (ctrl.afForm?.identifyTokens(ctrl.defn.afform_default)) {
-              setValue(ctrl.afForm.replaceTokens(ctrl.defn.afform_default));
+              setTokenDefault();
             }
             else {
               setValue(ctrl.defn.afform_default);
@@ -341,8 +376,12 @@
           value = value[ctrl.search_operator] ? value[ctrl.search_operator] : null;
         }
         // Support "Select Current User" default
-        if (ctrl.defn.input_type === 'EntityRef' && ['Contact', 'Individual'].includes(ctrl.fkEntity) && value === 'user_contact_id') {
-          value = CRM.config.cid;
+        if (ctrl.defn.input_type === 'EntityRef' && ['Contact', 'Individual'].includes(ctrl.fkEntity)) {
+          if (value === 'user_contact_id') {
+            value = CRM.config.cid;
+          } else if (Array.isArray(value)) {
+            value = value.map((contactId) => contactId === 'user_contact_id' ? CRM.config.cid : contactId);
+          }
         }
         const isNumberRange = ctrl.defn.input_type === 'Number' && ctrl.defn.search_range;
         // correct the value type

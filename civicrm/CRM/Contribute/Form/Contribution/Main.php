@@ -1031,7 +1031,7 @@ class CRM_Contribute_Form_Contribution_Main extends CRM_Contribute_Form_Contribu
       empty($fields['pcp_is_anonymous']) &&
       ($fields['pcp_roll_nickname'] ?? NULL) == ''
     ) {
-      $errors['pcp_roll_nickname'] = ts('Please enter a name to include in the Honor Roll, or select \'contribute anonymously\'.');
+      $errors['pcp_roll_nickname'] = ts("Please enter a name to include in the Honor Roll, or select 'contribute anonymously'.");
     }
 
     // return if this is express mode
@@ -1103,7 +1103,7 @@ class CRM_Contribute_Form_Contribution_Main extends CRM_Contribute_Form_Contribu
       $greetingType = $fields[$greeting] ?? NULL;
       if ($greetingType) {
         $customizedValue = CRM_Core_PseudoConstant::getKey('CRM_Contact_BAO_Contact', $greeting . '_id', 'Customized');
-        if ($customizedValue == $greetingType && empty($fielse[$greeting . '_custom'])) {
+        if ($customizedValue == $greetingType && empty($fields[$greeting . '_custom'])) {
           $errors[$greeting . '_custom'] = ts('Custom %1 is a required field if %1 is of type Customized.',
             [1 => ucwords(str_replace('_', " ", $greeting))]
           );
@@ -1250,7 +1250,7 @@ class CRM_Contribute_Form_Contribution_Main extends CRM_Contribute_Form_Contribu
     $this->set('invoiceID', $invoiceID);
     $params['invoiceID'] = $invoiceID;
     $title = !empty($this->_values['frontend_title']) ? $this->_values['frontend_title'] : $this->_values['title'];
-    $params['description'] = ts('Online Contribution') . ': ' . ((!empty($this->_pcpInfo['title']) ? $this->_pcpInfo['title'] : $title));
+    $params['description'] = !empty($this->_pcpInfo['title']) ? $this->_pcpInfo['title'] : $title;
     $params['button'] = $this->controller->getButtonName();
     // required only if is_monetary and valid positive amount
     if ($this->_values['is_monetary'] &&
@@ -1445,7 +1445,7 @@ class CRM_Contribute_Form_Contribution_Main extends CRM_Contribute_Form_Contribu
       ];
       $validProfile = CRM_Core_BAO_UFGroup::checkValidProfile($this->_values['honoree_profile_id'], $requiredProfileFields[$profileContactType]);
       if (!$validProfile) {
-        CRM_Core_Error::statusBounce(ts('This contribution page has been configured for contribution on behalf of honoree and the required fields of the selected honoree profile are disabled or doesn\'t exist.'));
+        CRM_Core_Error::statusBounce(ts("This contribution page has been configured for contribution on behalf of honoree and the required fields of the selected honoree profile are disabled or doesn't exist."));
       }
 
       $softCreditTypes = CRM_Core_OptionGroup::values("soft_credit_type", FALSE);

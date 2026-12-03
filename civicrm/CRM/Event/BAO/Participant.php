@@ -1,12 +1,14 @@
 <?php
+use Civi\Core\Attribute\CiviEventListener;
+
 /*
- +--------------------------------------------------------------------+
- | Copyright CiviCRM LLC. All rights reserved.                        |
- |                                                                    |
- | This work is published under the GNU AGPLv3 license with some      |
- | permitted exceptions and without any warranty. For full license    |
- | and copyright information, see https://civicrm.org/licensing       |
- +--------------------------------------------------------------------+
++--------------------------------------------------------------------+
+| Copyright CiviCRM LLC. All rights reserved.                        |
+|                                                                    |
+| This work is published under the GNU AGPLv3 license with some      |
+| permitted exceptions and without any warranty. For full license    |
+| and copyright information, see https://civicrm.org/licensing       |
++--------------------------------------------------------------------+
 
  */
 
@@ -14,7 +16,7 @@
  * @package CRM
  * @copyright CiviCRM LLC https://civicrm.org/licensing
  */
-class CRM_Event_BAO_Participant extends CRM_Event_DAO_Participant implements \Civi\Core\HookInterface {
+class CRM_Event_BAO_Participant extends CRM_Event_DAO_Participant {
 
   /**
    * Static field for all the participant information that we can potentially import.
@@ -1195,8 +1197,11 @@ WHERE  civicrm_participant.id = {$participantId}
    * @param string $feeLevel (deprecated)
    *
    * @return null|string
+   *
+   * @deprecated since 6.21, broken since 2016, will be removed in 6.31.
    */
   public static function getUnDiscountedAmountForEventPriceSetFieldValue($eventID, $discountedPriceFieldOptionID, $feeLevel) {
+    CRM_Core_Error::deprecatedFunctionWarning(NULL);
     $priceSetId = CRM_Price_BAO_PriceSet::getFor('civicrm_event', $eventID, NULL);
     $params = [
       1 => [$priceSetId, 'Integer'],
@@ -1437,7 +1442,7 @@ UPDATE  civicrm_participant
 
     $emailType = NULL;
     $toStatus = $statusTypes[$toStatusId];
-    $fromStatus = $statusTypes[$fromStatusId] ?? NULL;
+    $fromStatus = $fromStatusId ? ($statusTypes[$fromStatusId] ?? NULL) : NULL;
 
     switch ($toStatus) {
       case 'Pending from waitlist':
@@ -1781,11 +1786,7 @@ UPDATE  civicrm_participant
 
     $additionalParticipantIds = [];
 
-    static $participantStatuses = [];
-
-    if (empty($participantStatuses)) {
-      $participantStatuses = CRM_Event_PseudoConstant::participantStatus();
-    }
+    $participantStatuses = Civi::$statics[__CLASS__]['participantStatuses'] ??= CRM_Event_PseudoConstant::participantStatus();
 
     if (!empty(self::$_statusTransitionsRules[$participantStatuses[$oldStatusId]]) &&
       in_array($participantStatuses[$newStatusId], self::$_statusTransitionsRules[$participantStatuses[$oldStatusId]])
@@ -1885,8 +1886,11 @@ WHERE    civicrm_participant.contact_id = {$contactID} AND
    * @param string $feeLevel (deprecated)
    * @param int $discountedPriceFieldOptionID
    *   ID of the civicrm_price_field_value field for the discount id.
+   *
+   * @deprecated since 6.21, broken since 2016, will be removed in 6.31.
    */
   public static function createDiscountTrxn($eventID, $contributionParams, $feeLevel, $discountedPriceFieldOptionID = NULL) {
+    CRM_Core_Error::deprecatedFunctionWarning(NULL);
     $financialTypeID = $contributionParams['contribution']->financial_type_id;
     $total_amount = $contributionParams['total_amount'];
     if (empty($discountedPriceFieldOptionID)) {
@@ -2096,6 +2100,7 @@ WHERE    civicrm_participant.contact_id = {$contactID} AND
    * @param \Civi\Core\Event\PreEvent $event
    * @throws CRM_Core_Exception
    */
+  #[CiviEventListener(event: 'hook_civicrm_pre::{self}')]
   public static function self_hook_civicrm_pre(\Civi\Core\Event\PreEvent $event) {
     $params = &$event->params;
 
@@ -2160,6 +2165,7 @@ WHERE    civicrm_participant.contact_id = {$contactID} AND
    * @param \Civi\Core\Event\PostEvent $event
    * @throws CRM_Core_Exception
    */
+  #[CiviEventListener(event: 'hook_civicrm_post::{self}')]
   public static function self_hook_civicrm_post(\Civi\Core\Event\PostEvent $event) {
     CRM_Contact_BAO_GroupContactCache::opportunisticCacheFlush();
   }

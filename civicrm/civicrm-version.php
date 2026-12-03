@@ -1,7 +1,7 @@
 <?php
 /** @deprecated */
 function civicrmVersion( ) {
-  return array( 'version'  => '6.20.4',
+  return array( 'version'  => '6.21.0',
                 'cms'      => 'Wordpress',
                 'revision' => '' );
 }

@@ -69,7 +69,7 @@ class CRM_PCP_Page_PCPInfo extends CRM_Core_Page {
     $anonymousPCP = CRM_Utils_Request::retrieve('ap', 'Boolean', $this);
     if ($anonymousPCP) {
       $loginURL = $config->userSystem->getLoginURL();
-      $anonMessage = ts('Once you\'ve received your new account welcome email, you can <a href=%1>click here</a> to login and promote your campaign page.', [1 => $loginURL]);
+      $anonMessage = ts("Once you've received your new account welcome email, you can <a href=%1>click here</a> to login and promote your campaign page.", [1 => $loginURL]);
       CRM_Core_Session::setStatus($anonMessage, ts('Success'), 'success');
       CRM_Utils_System::redirect(CRM_Utils_System::url($urlBase,
           "reset=1&id=" . $pcpInfo['page_id'],
@@ -152,7 +152,7 @@ class CRM_PCP_Page_PCPInfo extends CRM_Core_Page {
         'pageComponent' => $this->_component,
       ];
 
-      if (!function_exists('tellafriend_civicrm_config') || !$pcpBlock->is_tellfriend_enabled || ($pcpInfo['status_id'] ?? NULL) != $approvedId) {
+      if (!$pcpBlock->is_tellfriend_enabled || ($pcpInfo['status_id'] ?? NULL) != $approvedId) {
         unset($link['all'][CRM_Core_Action::DETACH]);
       }
 
@@ -304,10 +304,10 @@ class CRM_PCP_Page_PCPInfo extends CRM_Core_Page {
   /**
    * @return string
    */
-  public function getTemplateFileName() {
+  public function getTemplateFileName(): string {
     if ($this->_id) {
       $templateFile = "CRM/PCP/Page/{$this->_id}/PCPInfo.tpl";
-      $template = &CRM_Core_Page::getTemplate();
+      $template = CRM_Core_Page::getTemplate();
       if ($template->template_exists($templateFile)) {
         return $templateFile;
       }

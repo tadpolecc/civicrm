@@ -3048,9 +3048,16 @@ class CRM_Report_Form extends CRM_Core_Form {
     // in dashboard mode for report
     //@todo - this could be done in the dashboard no we have a setter
     if (empty($this->_params['fields']) && !$this->_noFields
-      && empty($this->_params['task'])
+      && !empty($this->_formValues)
     ) {
+      $existingParams = $this->_params;
       $this->setParams($this->_formValues);
+      if (array_key_exists('task', $existingParams)) {
+        $this->_params['task'] = $existingParams['task'];
+      }
+      if (array_key_exists('output', $existingParams)) {
+        $this->_params['output'] = $existingParams['output'];
+      }
     }
 
     $this->processReportMode();
@@ -3756,7 +3763,7 @@ class CRM_Report_Form extends CRM_Core_Form {
       $params = [
         'total' => $this->_rowsFound,
         'rowCount' => $rowCount,
-        'status' => ts('Records') . ' %%StatusMessage%%',
+        'status' => ts('Records %1', [1 => '%%StatusMessage%%']),
         'buttonBottom' => 'PagerBottomButton',
         'buttonTop' => 'PagerTopButton',
       ];
@@ -5018,6 +5025,10 @@ LEFT JOIN civicrm_contact {$field['alias']} ON {$field['alias']}.id = {$this->_a
       ],
       'birth_date' => [
         'title' => ts('Birth Date'),
+        'operatorType' => CRM_Report_Form::OP_DATE,
+      ],
+      'deceased_date' => [
+        'title' => ts('Deceased Date'),
         'operatorType' => CRM_Report_Form::OP_DATE,
       ],
       'contact_type' => [

@@ -1,12 +1,14 @@
 <?php
+use Civi\Core\Attribute\CiviEventListener;
+
 /*
- +--------------------------------------------------------------------+
- | Copyright CiviCRM LLC. All rights reserved.                        |
- |                                                                    |
- | This work is published under the GNU AGPLv3 license with some      |
- | permitted exceptions and without any warranty. For full license    |
- | and copyright information, see https://civicrm.org/licensing       |
- +--------------------------------------------------------------------+
++--------------------------------------------------------------------+
+| Copyright CiviCRM LLC. All rights reserved.                        |
+|                                                                    |
+| This work is published under the GNU AGPLv3 license with some      |
+| permitted exceptions and without any warranty. For full license    |
+| and copyright information, see https://civicrm.org/licensing       |
++--------------------------------------------------------------------+
  */
 
 /**
@@ -14,12 +16,13 @@
  * @package CRM
  * @copyright CiviCRM LLC https://civicrm.org/licensing
  */
-class CRM_Campaign_BAO_Campaign extends CRM_Campaign_DAO_Campaign implements Civi\Core\HookInterface {
+class CRM_Campaign_BAO_Campaign extends CRM_Campaign_DAO_Campaign {
 
   /**
    * Event fired prior to modifying a Campaign.
    * @param \Civi\Core\Event\PreEvent $event
    */
+  #[CiviEventListener(event: 'hook_civicrm_pre::{self}')]
   public static function self_hook_civicrm_pre(\Civi\Core\Event\PreEvent $event) {
     if ($event->action === 'edit') {
       $event->params['last_modified_id'] ??= CRM_Core_Session::getLoggedInContactID();
@@ -30,7 +33,9 @@ class CRM_Campaign_BAO_Campaign extends CRM_Campaign_DAO_Campaign implements Civ
    * Event fired after modifying a Campaign.
    * @param \Civi\Core\Event\PostEvent $event
    */
+  #[CiviEventListener(event: 'hook_civicrm_post::{self}')]
   public static function self_hook_civicrm_post(\Civi\Core\Event\PostEvent $event) {
+    Civi::cache('metadata')->delete('campaign_hierarchy_tree');
     /* Create the campaign group record */
     $params = $event->params;
     if (in_array($event->action, ['create', 'edit']) && !empty($params['groups']['include']) && is_array($params['groups']['include'])) {
@@ -418,6 +423,68 @@ INNER JOIN  civicrm_group grp ON ( grp.id = campgrp.entity_id )
       ];
     }
     return FALSE;
+  }
+
+  /**
+   * Returns the campaign hierarchy tree (parent_id => comma-separated child IDs).
+   *
+   * To maximize memory efficiency, only campaigns that have a parent_id are stored,
+   * and children are stored as a comma-separated string (e.g. "2,3") to eliminate
+   * hashtable overhead in PHP.
+   *
+   * @return array<int, string>
+   */
+  public static function getCampaignTree(): array {
+    $cache = Civi::cache('metadata');
+    $tree = $cache->get('campaign_hierarchy_tree');
+    if ($tree === NULL) {
+      $tree = [];
+      $dao = CRM_Core_DAO::executeQuery('SELECT id, parent_id FROM civicrm_campaign WHERE parent_id IS NOT NULL');
+      while ($dao->fetch()) {
+        $parentId = (int) $dao->parent_id;
+        $tree[$parentId] = (isset($tree[$parentId]) ? $tree[$parentId] . ',' : '') . $dao->id;
+      }
+      $cache->set('campaign_hierarchy_tree', $tree);
+    }
+    return $tree;
+  }
+
+  /**
+   * Returns descendant ids of the specified campaign(s).
+   *
+   * @param int|int[] $campaignIds
+   * @param bool $includeSelf
+   *
+   * @return int[]
+   */
+  public static function getDescendantIds(array|int $campaignIds, bool $includeSelf = TRUE): array {
+    $campaignIds = array_values(array_filter(array_map('intval', (array) $campaignIds), fn($id) => $id > 0));
+    if (!$campaignIds) {
+      return [];
+    }
+    $tree = self::getCampaignTree();
+    $descendants = [];
+    $queue = $campaignIds;
+    $visited = array_flip($campaignIds);
+
+    while ($queue) {
+      $currentId = array_shift($queue);
+      if (isset($tree[$currentId])) {
+        foreach (explode(',', $tree[$currentId]) as $childId) {
+          $childId = (int) $childId;
+          if (!isset($visited[$childId])) {
+            $visited[$childId] = TRUE;
+            $descendants[] = $childId;
+            $queue[] = $childId;
+          }
+        }
+      }
+    }
+
+    if ($includeSelf) {
+      return array_values(array_unique(array_merge($campaignIds, $descendants)));
+    }
+    return array_values($descendants);
   }
 
 }

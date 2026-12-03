@@ -350,7 +350,13 @@ class Api4SelectQuery extends Api4Query {
         // If flag is set then value must be parsed as an expression
         if ($isExpr && is_string($valueExpr)) {
           $expr = SqlExpression::convert($valueExpr);
-          $valueExpr = in_array($expr->getType(), ['SqlString', 'SqlNumber'], TRUE) ? $expr->getExpr() : NULL;
+          if ($expr->getType() === 'SqlString') {
+            // Strip surrounding quotes
+            $valueExpr = substr($expr->getExpr(), 1, -1);
+          }
+          else {
+            $valueExpr = $expr->getType() === 'SqlNumber' ? $expr->getExpr() : NULL;
+          }
         }
         if (isset($valueExpr)) {
           [$fieldPath] = explode(':', $fieldExpr);
@@ -457,17 +463,8 @@ class Api4SelectQuery extends Api4Query {
       return CoreUtil::entityExists($entity);
     }
     if (!isset($this->entityAccess[$entity])) {
-      try {
-        $this->entityAccess[$entity] = (bool) civicrm_api4($entity, 'getActions', [
-          'where' => [['name', '=', 'get']],
-          'select' => ['name'],
-        ])->first();
-      }
-      // Anonymous users might not even be allowed to use 'getActions'
-      // Or tne entity might not exist
-      catch (\CRM_Core_Exception $e) {
-        $this->entityAccess[$entity] = FALSE;
-      }
+      $this->entityAccess[$entity] = CoreUtil::entityExists($entity) &&
+        \Civi::service('civi_api_kernel')->runAuthorize($entity, 'get', ['version' => 4]);
     }
     return $this->entityAccess[$entity];
   }
@@ -596,6 +593,14 @@ class Api4SelectQuery extends Api4Query {
         // Counts as explicit so no FK condition is guessed; without $aclStack the joined entity keeps all its ACL clauses.
         // A literal value is a filter, not a link, so it does not count.
         elseif ($otherSideField && $this->isUniqueField($joinTable, $joinFieldName)) {
+          return TRUE;
+        }
+        // 5. Both sides reference the same entity (e.g. Email.contact_id = GroupContact.contact_id)
+        // Counts as explicit like case 4, so the joined entity keeps all its ACL clauses.
+        elseif (!empty($otherSideField['fk_entity']) && !empty($joinEntityFields[$joinFieldName]['fk_entity'])
+          && CoreUtil::getTableName($otherSideField['fk_entity']) === CoreUtil::getTableName($joinEntityFields[$joinFieldName]['fk_entity'])
+          && ($otherSideField['fk_column'] ?? 'id') === ($joinEntityFields[$joinFieldName]['fk_column'] ?? 'id')
+        ) {
           return TRUE;
         }
 

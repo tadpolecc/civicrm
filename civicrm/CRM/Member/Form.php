@@ -9,6 +9,8 @@
  +--------------------------------------------------------------------+
  */
 
+use Civi\Api4\ContributionSoft;
+
 /**
  *
  * @package CRM
@@ -196,12 +198,32 @@ class CRM_Member_Form extends CRM_Contribute_Form_AbstractEditPayment {
     return [
       'currency' => $this->getCurrency(),
       'is_test' => $this->isTest(),
+      'contact_id' => $this->_contributorContactID ?: $this->getContactID(),
       'receipt_date' => $this->getSubmittedValue('send_receipt') ? date('YmdHis') : NULL,
       'invoice_id' => $this->getInvoiceID(),
       'campaign_id' => $this->getSubmittedValue('campaign_id'),
       'payment_instrument_id' => $this->getPaymentInstrumentID(),
       'receive_date' => $this->getReceiveDate(),
+      'source' => $this->getSource(),
+      'non_deductible_amount' => $this->getOrder()->getNonDeductibleAmount(),
+      'revenue_recognition_date' => $this->getDeferredRevenueRecognitionDate($this->getRevenueRecognitionStartDate()),
+      'total_amount' => $this->getOrder()->getTotalAmount(),
+      'tax_amount' => $this->getOrder()->getTotalTaxAmount(),
+      'trxn_id' => $this->getSubmittedValue('trxn_id'),
+      'check_number' => $this->getSubmittedValue('check_number'),
+      'financial_type_id' => $this->getFinancialTypeID(),
+      'is_pay_later' => $this->getSubmittedValue('contribution_status_id') == CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Pending'),
     ];
+  }
+
+  /**
+   * Get the source to record against the contribution (and, where
+   * applicable, the membership).
+   *
+   * @noinspection PhpUnhandledExceptionInspection
+   */
+  protected function getSource(): string {
+    throw new CRM_Core_Exception('`getSource` must be implemented');
   }
 
   /**
@@ -232,12 +254,12 @@ class CRM_Member_Form extends CRM_Contribute_Form_AbstractEditPayment {
     // This should be overwritten from the contribution....
     $this->assign('currency', \Civi::settings()->get('defaultCurrency'));
     parent::preProcess();
-    $params = [];
-    $params['context'] = CRM_Utils_Request::retrieve('context', 'Alphanumeric', $this, FALSE, 'membership');
-    $params['id'] = $this->getMembershipID();
-    $params['mode'] = CRM_Utils_Request::retrieve('mode', 'Alphanumeric', $this);
-
-    $this->setContextVariables($params);
+    $this->_context = CRM_Utils_Request::retrieve('context', 'Alphanumeric', $this, FALSE, 'membership');
+    $this->_id = $this->getMembershipID();
+    if ($this->_id) {
+      $this->_membershipIDs[] = $this->_id;
+    }
+    $this->_fromEmails = CRM_Core_BAO_Email::getFromEmail();
 
     $this->assign('context', $this->_context);
     $this->assign('membershipMode', $this->_mode);
@@ -475,6 +497,35 @@ class CRM_Member_Form extends CRM_Contribute_Form_AbstractEditPayment {
   }
 
   /**
+   * @return array
+   * @throws \CRM_Core_Exception
+   */
+  protected function getPaymentParams(): array {
+    $paymentParams = $this->prepareParamsForPaymentProcessor($this->getSubmittedValues());
+    $paymentParams['amount'] = $this->getOrder()->getTotalAmount();
+    $paymentParams['currencyID'] = $this->getCurrency();
+    $paymentParams['description'] = $this->getPaymentDescription();
+    $paymentParams['invoiceID'] = $this->getInvoiceID();
+    $paymentParams['financial_type_id'] = $this->getFinancialTypeID();
+    $paymentParams['frequency_unit'] = $this->getFrequencyUnit();
+    $paymentParams['frequency_interval'] = $this->getFrequencyInterval();
+
+    if ($this->getSubmittedValue('send_receipt')) {
+      $paymentParams['email'] = $this->_contributorEmail;
+    }
+    return $paymentParams;
+  }
+
+  /**
+   * Get the description to record against a payment taken via this form.
+   *
+   * @return string
+   */
+  protected function getPaymentDescription(): string {
+    return ts("Contribution submitted by a staff person using member's credit card for signup");
+  }
+
+  /**
    * @return int
    */
   protected function getNumRenewTerms(): int {
@@ -503,41 +554,23 @@ class CRM_Member_Form extends CRM_Contribute_Form_AbstractEditPayment {
   }
 
   /**
+   * Get the membership start date to base deferred revenue recognition on,
+   * where it differs from the membership's currently-stored start_date -
+   * eg. a renewal's newly-calculated start date, not yet saved.
+   *
+   * @return string|null
+   */
+  protected function getRevenueRecognitionStartDate(): ?string {
+    return NULL;
+  }
+
+  /**
    * Get the payment processor ID.
    *
    * @return int
    */
   public function getPaymentProcessorID(): int {
     return (int) ($this->getSubmittedValue('payment_processor_id') ?: $this->_paymentProcessor['id']);
-  }
-
-  /**
-   * Set variables in a way that can be accessed from different places.
-   *
-   * This is part of refactoring for unit testability on the submit function.
-   *
-   * @param array $params
-   *
-   * @throws \CRM_Core_Exception
-   */
-  protected function setContextVariables(array $params): void {
-    $variables = [
-      'action' => '_action',
-      'context' => '_context',
-      'id' => '_id',
-      'cid' => '_contactID',
-      'mode' => '_mode',
-    ];
-    foreach ($variables as $paramKey => $classVar) {
-      if (isset($params[$paramKey]) && !isset($this->$classVar)) {
-        $this->$classVar = $params[$paramKey];
-      }
-    }
-
-    if ($this->_id) {
-      $this->_membershipIDs[] = $this->_id;
-    }
-    $this->_fromEmails = CRM_Core_BAO_Email::getFromEmail();
   }
 
   /**
@@ -570,6 +603,25 @@ class CRM_Member_Form extends CRM_Contribute_Form_AbstractEditPayment {
     $contributionRecur = civicrm_api3('ContributionRecur', 'create', $contributionRecurParams);
     $returnParams['contributionRecurID'] = $contributionRecur['id'];
     return $returnParams;
+  }
+
+  /**
+   * @param int $contributionID
+   *
+   * @return void
+   * @throws \CRM_Core_Exception
+   */
+  protected function createSoftCredit(int $contributionID): void {
+    //create new soft-credit record, CRM-13981
+    if ($this->getContributionContactID() !== $this->getContactID() && $this->getSubmittedValue('soft_credit_type_id')) {
+      ContributionSoft::create(FALSE)->setValues([
+        'soft_credit_type_id' => $this->getSubmittedValue('soft_credit_type_id'),
+        'contact_id' => $this->getContactID(),
+        'contribution_id' => $contributionID,
+        'currency' => $this->getCurrency(),
+        'amount' => $this->getOrder()->getTotalAmount(),
+      ])->execute();
+    }
   }
 
   /**

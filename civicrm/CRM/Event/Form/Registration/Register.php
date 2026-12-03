@@ -47,26 +47,6 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
   public $_paymentProcessorID;
 
   /**
-   * Get the contact id for the registration.
-   *
-   * @param array $fields
-   * @param CRM_Event_Form_Registration $form
-   * @param bool $isAdditional
-   *
-   * @return int|null
-   */
-  public static function getRegistrationContactID($fields, $form, $isAdditional) {
-    $contactID = NULL;
-    if (!$isAdditional) {
-      $contactID = $form->getContactID();
-    }
-    if (!$contactID && is_array($fields) && $fields) {
-      $contactID = CRM_Contact_BAO_Contact::getFirstDuplicateContact($fields, 'Individual', 'Unsupervised', [], FALSE, $form->_values['event']['dedupe_rule_group_id'] ?? NULL, ['event_id' => $form->_values['event']['id'] ?? NULL]);
-    }
-    return $contactID;
-  }
-
-  /**
    * Get the active UFGroups (profiles) on this form
    * Many forms load one or more UFGroups (profiles).
    * This provides a standard function to retrieve the IDs of those profiles from the form
@@ -143,9 +123,6 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
    * @throws \CRM_Core_Exception
    */
   private function eventFeeWrangling() {
-    $this->_pId = CRM_Utils_Request::retrieve('participantId', 'Positive', $this);
-    $this->_discountId = CRM_Utils_Request::retrieve('discountId', 'Positive', $this);
-
     //CRM-6907 set event specific currency.
     if ($this->getEventID() &&
       ($currency = CRM_Core_DAO::getFieldValue('CRM_Event_DAO_Event', $this->getEventID(), 'currency'))
@@ -249,10 +226,8 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
     //set default participant fields, CRM-4320.
     $hasAdditionalParticipants = FALSE;
     if ($this->_allowConfirmation) {
-      $this->_contactId = $contactID;
-      $this->_discountId = $discountId;
       $forcePayLater = $this->_defaults['is_pay_later'] ?? FALSE;
-      $this->_defaults = array_merge($this->_defaults, CRM_Event_Form_EventFees::setDefaultValues($this));
+      $this->_defaults = array_merge($this->_defaults, $this->setFeeDefaults());
       $this->_defaults['is_pay_later'] = $forcePayLater;
 
       if ($this->_additionalParticipantIds) {
@@ -661,7 +636,7 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
     if (!$this->_allowConfirmation) {
       // check if the participant is already registered
       if (!$this->_skipDupeRegistrationCheck) {
-        $params['contact_id'] = self::getRegistrationContactID($params, $this, FALSE);
+        $params['contact_id'] = $this->getRegistrationContactID($params, FALSE);
       }
     }
 
@@ -785,8 +760,6 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
       }
     }
     else {
-      $params['description'] = ts('Online Event Registration') . ' ' . $this->_values['event']['title'];
-
       $this->_params = [];
       $this->_params[] = $params;
       $this->set('params', $this->_params);
@@ -854,7 +827,7 @@ class CRM_Event_Form_Registration_Register extends CRM_Event_Form_Registration {
       return FALSE;
     }
 
-    $contactID = self::getRegistrationContactID($fields, $form, $isAdditional);
+    $contactID = $form->getRegistrationContactID($fields, $isAdditional);
 
     if ($contactID) {
       $errors = CRM_Event_BAO_Participant::validateExistingRegistration(

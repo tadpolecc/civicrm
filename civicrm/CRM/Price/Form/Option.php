@@ -306,10 +306,10 @@ class CRM_Price_Form_Option extends CRM_Core_Form {
       }
     }
     if ($visibilityOptions[$priceField->visibility_id] == 'public' && $publicCount == 0 && $visibilityOptions[$fields['visibility_id']] == 'admin') {
-      $errors['visibility_id'] = ts('All other options for this \'Public\' field have \'Admin\' visibility. There should at least be one \'Public\' option, or make the field \'Admin\' only.');
+      $errors['visibility_id'] = ts("All other options for this 'Public' field have 'Admin' visibility. There should at least be one 'Public' option, or make the field 'Admin' only.");
     }
     elseif ($visibilityOptions[$priceField->visibility_id] == 'admin' && $visibilityOptions[$fields['visibility_id']] == 'public') {
-      $errors['visibility_id'] = ts('You must choose \'Admin\' visibility for this price option, as it belongs to a field with \'Admin\' visibility.');
+      $errors['visibility_id'] = ts("You must choose 'Admin' visibility for this price option, as it belongs to a field with 'Admin' visibility.");
     }
 
     return empty($errors) ? TRUE : $errors;
@@ -336,9 +336,6 @@ class CRM_Price_Form_Option extends CRM_Core_Form {
     else {
       $params = $this->getSubmittedValues();
 
-      foreach ($this->_moneyFields as $field) {
-        $params[$field] = CRM_Utils_Rule::cleanMoney(trim($params[$field]));
-      }
       $params['price_field_id'] = $this->_fid;
       $params['is_default'] ??= FALSE;
       $params['is_active'] ??= FALSE;

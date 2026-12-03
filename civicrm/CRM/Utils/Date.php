@@ -921,11 +921,12 @@ class CRM_Utils_Date {
     $date = mktime($hour, $minute, $second, $month, $day, $year);
     switch ($unit) {
       case 'year':
-        $date = mktime($hour, $minute, $second, $month, $day, $year + $interval);
-        break;
-
       case 'month':
-        $date = mktime($hour, $minute, $second, $month + $interval, $day, $year);
+        // Clamp to the end of the target month: Jan 31 + 1 month is Feb 28, not Mar 3.
+        $targetMonth = $unit === 'month' ? $month + $interval : $month;
+        $targetYear = $unit === 'year' ? $year + $interval : $year;
+        $lastDay = (int) date('t', mktime(0, 0, 0, $targetMonth, 1, $targetYear));
+        $date = mktime($hour, $minute, $second, $targetMonth, min($day, $lastDay), $targetYear);
         break;
 
       case 'week':
@@ -1520,6 +1521,11 @@ class CRM_Utils_Date {
       $date = self::replaceShortYear($date, '/', 3);
     }
 
+    // strtotime() rolls impossible days over (31.04.1980 becomes 1980-05-01), so reject them first.
+    $parsed = date_parse($date);
+    if (!checkdate((int) $parsed['month'], (int) $parsed['day'], (int) $parsed['year'])) {
+      return NULL;
+    }
     $timestamp = strtotime($date);
     return $timestamp ? date('YmdHis', $timestamp) : NULL;
   }

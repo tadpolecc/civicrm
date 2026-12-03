@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInitdba59992fb9ada5c0028018148a7f996
+class ComposerStaticInit58937d321f83fb0b71bf55a126f0e423
 {
     public static $files = array (
         '6e3fae29631ef280660b3cdad06f25a8' => __DIR__ . '/..' . '/symfony/deprecation-contracts/function.php',
@@ -583,10 +583,6 @@ class ComposerStaticInitdba59992fb9ada5c0028018148a7f996
         ),
     );
 
-    public static $fallbackDirsPsr0 = array (
-        0 => __DIR__ . '/..' . '/pear/pear-core-minimal/src',
-    );
-
     public static $classMap = array (
         'AllowDynamicProperties' => __DIR__ . '/..' . '/symfony/polyfill-php82/Resources/stubs/AllowDynamicProperties.php',
         'Attribute' => __DIR__ . '/..' . '/symfony/polyfill-php80/Resources/stubs/Attribute.php',
@@ -616,8 +612,12 @@ class ComposerStaticInitdba59992fb9ada5c0028018148a7f996
         'Filter\\FilterFailedException' => __DIR__ . '/..' . '/symfony/polyfill-php85/Resources/stubs/Filter/FilterFailedException.php',
         'ICallbackNamed' => __DIR__ . '/..' . '/rubobaquero/phpquery/phpQuery/phpQuery/Callback.php',
         'NoDiscard' => __DIR__ . '/..' . '/symfony/polyfill-php85/Resources/stubs/NoDiscard.php',
+        'OS_Guess' => __DIR__ . '/..' . '/pear/pear-core-minimal/src/OS/Guess.php',
         'Override' => __DIR__ . '/..' . '/symfony/polyfill-php83/Resources/stubs/Override.php',
         'PDF417' => __DIR__ . '/..' . '/tecnickcom/tcpdf/include/barcodes/pdf417.php',
+        'PEAR' => __DIR__ . '/..' . '/pear/pear-core-minimal/src/PEAR.php',
+        'PEAR_Error' => __DIR__ . '/..' . '/pear/pear-core-minimal/src/PEAR.php',
+        'PEAR_ErrorStack' => __DIR__ . '/..' . '/pear/pear-core-minimal/src/PEAR/ErrorStack.php',
         'PEAR_Exception' => __DIR__ . '/..' . '/pear/pear_exception/PEAR/Exception.php',
         'Pdo\\Dblib' => __DIR__ . '/..' . '/symfony/polyfill-php84/Resources/stubs/Pdo/Dblib.php',
         'Pdo\\Firebird' => __DIR__ . '/..' . '/symfony/polyfill-php84/Resources/stubs/Pdo/Firebird.php',
@@ -639,6 +639,7 @@ class ComposerStaticInitdba59992fb9ada5c0028018148a7f996
         'SensitiveParameter' => __DIR__ . '/..' . '/symfony/polyfill-php82/Resources/stubs/SensitiveParameter.php',
         'SensitiveParameterValue' => __DIR__ . '/..' . '/symfony/polyfill-php82/Resources/stubs/SensitiveParameterValue.php',
         'Stringable' => __DIR__ . '/..' . '/symfony/polyfill-php80/Resources/stubs/Stringable.php',
+        'System' => __DIR__ . '/..' . '/pear/pear-core-minimal/src/System.php',
         'TCPDF' => __DIR__ . '/..' . '/tecnickcom/tcpdf/tcpdf.php',
         'TCPDF2DBarcode' => __DIR__ . '/..' . '/tecnickcom/tcpdf/tcpdf_barcodes_2d.php',
         'TCPDFBarcode' => __DIR__ . '/..' . '/tecnickcom/tcpdf/tcpdf_barcodes_1d.php',
@@ -766,11 +767,10 @@ class ComposerStaticInitdba59992fb9ada5c0028018148a7f996
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInitdba59992fb9ada5c0028018148a7f996::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInitdba59992fb9ada5c0028018148a7f996::$prefixDirsPsr4;
-            $loader->prefixesPsr0 = ComposerStaticInitdba59992fb9ada5c0028018148a7f996::$prefixesPsr0;
-            $loader->fallbackDirsPsr0 = ComposerStaticInitdba59992fb9ada5c0028018148a7f996::$fallbackDirsPsr0;
-            $loader->classMap = ComposerStaticInitdba59992fb9ada5c0028018148a7f996::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit58937d321f83fb0b71bf55a126f0e423::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit58937d321f83fb0b71bf55a126f0e423::$prefixDirsPsr4;
+            $loader->prefixesPsr0 = ComposerStaticInit58937d321f83fb0b71bf55a126f0e423::$prefixesPsr0;
+            $loader->classMap = ComposerStaticInit58937d321f83fb0b71bf55a126f0e423::$classMap;
 
         }, null, ClassLoader::class);
     }

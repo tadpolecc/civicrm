@@ -225,7 +225,7 @@ class Mail_mime
      *                       the existing body, else the old body is
      *                       overwritten
      *
-     * @return mixed True on success or PEAR_Error object
+     * @return PEAR_Error|true True on success or PEAR_Error object
      */
     public function setTXTBody($data, $isfile = false, $append = false)
     {
@@ -250,7 +250,7 @@ class Mail_mime
      * @param bool   $isfile A flag that determines whether $data is a
      *                       filename, or a string(false, default)
      *
-     * @return bool True on success or PEAR_Error object
+     * @return PEAR_Error|true True on success or PEAR_Error object
      */
     public function setHTMLBody($data, $isfile = false)
     {
@@ -281,7 +281,7 @@ class Mail_mime
      * @param string $charset  iCalendar character set
      * @param string $encoding Transfer encoding
      *
-     * @return mixed True on success or PEAR_Error object
+     * @return PEAR_Error|true True on success or PEAR_Error object
      * @since  1.9.0
      */
     public function setCalendarBody($data, $isfile = false, $append = false,
@@ -294,6 +294,8 @@ class Mail_mime
             $this->build_params['calendar_charset'] = $charset;
             $this->build_params['calendar_encoding'] = $encoding;
         }
+
+        return $result;
     }
 
     /**
@@ -324,7 +326,7 @@ class Mail_mime
      * @param string $content_id Desired Content-ID of MIME part
      *                           Defaults to generated unique ID
      *
-     * @return bool True on success
+     * @return PEAR_Error|true True on success, PEAR_Error otherwise
      */
     public function addHTMLImage($file,
         $c_type = 'application/octet-stream',
@@ -395,7 +397,7 @@ class Mail_mime
      * @param array  $add_headers Additional part headers. Array keys can be in form
      *                            of <header_name>:<parameter_name>
      *
-     * @return mixed True on success or PEAR_Error object
+     * @return PEAR_Error|true True on success or PEAR_Error object
      */
     public function addAttachment($file,
         $c_type      = 'application/octet-stream',
@@ -478,11 +480,14 @@ class Mail_mime
      *
      * @param string $file_name Path of file to process
      *
-     * @return string Contents of $file_name
+     * @return PEAR_Error|string Contents of $file_name
      */
     protected function file2str($file_name)
     {
         // Check state of file and raise an error properly
+        if (!is_string($file_name)) {
+            return self::raiseError('Invalid or empty file name');
+        }
         if (!file_exists($file_name)) {
             return self::raiseError('File not found: ' . $file_name);
         }
@@ -514,7 +519,7 @@ class Mail_mime
      * @param mixed $obj The object to add the part to, or
      *                   anything else if a new object is to be created.
      *
-     * @return object The text mimePart object
+     * @return Mail_mimePart The text mimePart object
      */
     protected function addTextPart($obj = null)
     {
@@ -528,7 +533,7 @@ class Mail_mime
      * @param mixed $obj The object to add the part to, or
      *                   anything else if a new object is to be created.
      *
-     * @return object The html mimePart object
+     * @return Mail_mimePart The html mimePart object
      */
     protected function addHtmlPart($obj = null)
     {
@@ -542,7 +547,7 @@ class Mail_mime
      * @param mixed $obj The object to add the part to, or
      *                   anything else if a new object is to be created.
      *
-     * @return object The text mimePart object
+     * @return Mail_mimePart The text mimePart object
      */
     protected function addCalendarPart($obj = null)
     {
@@ -558,7 +563,7 @@ class Mail_mime
      *
      * @param array $params Additional part parameters
      *
-     * @return object The multipart/mixed mimePart object
+     * @return Mail_mimePart The multipart/mixed mimePart object
      */
     protected function addMixedPart($params = array())
     {
@@ -577,7 +582,7 @@ class Mail_mime
      * @param mixed $obj The object to add the part to, or
      *                   anything else if a new object is to be created.
      *
-     * @return object The multipart/mixed mimePart object
+     * @return Mail_mimePart The multipart/mixed mimePart object
      */
     protected function addAlternativePart($obj = null)
     {
@@ -601,7 +606,7 @@ class Mail_mime
      * @param mixed $obj The object to add the part to, or
      *                   anything else if a new object is to be created
      *
-     * @return object The multipart/mixed mimePart object
+     * @return Mail_mimePart The multipart/mixed mimePart object
      */
     protected function addRelatedPart($obj = null)
     {
@@ -624,7 +629,7 @@ class Mail_mime
      * @param object $obj   The mimePart to add the image to
      * @param array  $value The image information
      *
-     * @return object The image mimePart object
+     * @return Mail_mimePart The image mimePart object
      */
     protected function addHtmlImagePart($obj, $value)
     {
@@ -653,7 +658,7 @@ class Mail_mime
      * @param object $obj   The mimePart to add the image to
      * @param mixed  $value The attachment information array or Mail_mimePart object
      *
-     * @return object The image mimePart object
+     * @return Mail_mimePart The image mimePart object
      */
     protected function addAttachmentPart($obj, $value)
     {
@@ -714,7 +719,7 @@ class Mail_mime
      *                           See that function for more info.
      * @param bool   $overwrite  Overwrite the existing headers with new.
      *
-     * @return mixed The complete e-mail or PEAR error object
+     * @return PEAR_Error|string The complete e-mail or PEAR error object
      */
     public function getMessage($separation = null, $params = null, $headers = null,
         $overwrite = false
@@ -739,7 +744,7 @@ class Mail_mime
      * @param array $params The Build parameters passed to the
      *                      get() method. See get() for more info.
      *
-     * @return mixed The e-mail body or PEAR error object
+     * @return PEAR_Error|string|null The e-mail body or PEAR error object
      * @since  1.6.0
      */
     public function getMessageBody($params = null)
@@ -758,7 +763,7 @@ class Mail_mime
      *                          See that function for more info.
      * @param bool   $overwrite Overwrite the existing headers with new.
      *
-     * @return mixed True or PEAR error object
+     * @return PEAR_Error|true True or PEAR error object
      * @since  1.6.0
      */
     public function saveMessage($filename, $params = null, $headers = null, $overwrite = false)
@@ -803,7 +808,7 @@ class Mail_mime
      * @param array $params   The Build parameters passed to the
      *                        get() method. See get() for more info.
      *
-     * @return mixed True or PEAR error object
+     * @return PEAR_Error|true True or PEAR error object
      * @since  1.6.0
      */
     public function saveMessageBody($filename, $params = null)
@@ -844,14 +849,14 @@ class Mail_mime
      * Builds the multipart message from the list ($this->parts) and
      * returns the mime content.
      *
-     * @param array   $params    Build parameters that change the way the email
-     *                           is built. Should be associative. See $_build_params.
-     * @param mixed   $filename  Output filename or file pointer where to save
-     *                           the message instead of returning it
-     * @param boolean $skip_head True if you want to return/save only the message
-     *                           without headers
+     * @param array $params    Build parameters that change the way the email
+     *                         is built. Should be associative. See $_build_params.
+     * @param mixed $filename  Output filename or file pointer where to save
+     *                         the message instead of returning it
+     * @param bool  $skip_head True if you want to return/save only the message
+     *                         without headers
      *
-     * @return mixed The MIME message content string, null or PEAR error object
+     * @return PEAR_Error|string|null The MIME message content string, null or PEAR error object
      */
     public function get($params = null, $filename = null, $skip_head = false)
     {
@@ -975,9 +980,9 @@ class Mail_mime
      *                                         part when no parent_part is
      *                                         received.
      *
-     * @return null|object The main part built inside the method. It will be an
-     *                     alternative part or text, html, or calendar part.
-     *                     Null if no body texts are found.
+     * @return null|Mail_mimePart The main part built inside the method. It will be an
+     *                            alternative part or text, html, or calendar part.
+     *                            Null if no body texts are found.
      */
     protected function buildAlternativeParts($parent_part, $mixed_params = null)
     {
@@ -1510,7 +1515,7 @@ class Mail_mime
      *                       the existing body, else the old body is
      *                       overwritten
      *
-     * @return mixed True on success or PEAR_Error object
+     * @return PEAR_Error|true True on success or PEAR_Error object
      */
     protected function setBody($type, $data, $isfile = false, $append = false)
     {
@@ -1543,7 +1548,7 @@ class Mail_mime
      * @param string $ctype Part content type
      * @param string $type  Internal part type
      *
-     * @return object The mimePart object
+     * @return Mail_mimePart The mimePart object
      */
     protected function addBodyPart($obj, $body, $ctype, $type)
     {

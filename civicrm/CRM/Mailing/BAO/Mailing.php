@@ -1,12 +1,13 @@
 <?php
+use Civi\Core\Attribute\CiviEventListener;
 /*
- +--------------------------------------------------------------------+
- | Copyright CiviCRM LLC. All rights reserved.                        |
- |                                                                    |
- | This work is published under the GNU AGPLv3 license with some      |
- | permitted exceptions and without any warranty. For full license    |
- | and copyright information, see https://civicrm.org/licensing       |
- +--------------------------------------------------------------------+
++--------------------------------------------------------------------+
+| Copyright CiviCRM LLC. All rights reserved.                        |
+|                                                                    |
+| This work is published under the GNU AGPLv3 license with some      |
+| permitted exceptions and without any warranty. For full license    |
+| and copyright information, see https://civicrm.org/licensing       |
++--------------------------------------------------------------------+
  */
 
 /**
@@ -21,15 +22,7 @@ use Civi\Api4\MailingGroup;
 /**
  * Class CRM_Mailing_BAO_Mailing
  */
-class CRM_Mailing_BAO_Mailing extends CRM_Mailing_DAO_Mailing implements \Civi\Core\HookInterface {
-
-  /**
-   * An array that holds the complete templates
-   * including any headers or footers that need to be prepended
-   * or appended to the body.
-   * @var array
-   */
-  private $preparedTemplates = NULL;
+class CRM_Mailing_BAO_Mailing extends CRM_Mailing_DAO_Mailing {
 
   /**
    * An array that holds the complete templates
@@ -62,12 +55,6 @@ class CRM_Mailing_BAO_Mailing extends CRM_Mailing_DAO_Mailing implements \Civi\C
    * @var CRM_Mailing_BAO_MailingComponent
    */
   private $footer = NULL;
-
-  /**
-   * Cached BAO for the domain.
-   * @var int
-   */
-  private $_domain = NULL;
 
   /**
    * This function retrieve recipients of selected mailing groups.
@@ -504,38 +491,6 @@ class CRM_Mailing_BAO_Mailing extends CRM_Mailing_DAO_Mailing implements \Civi\C
   }
 
   /**
-   * Returns the regex patterns that are used for preparing the text and html templates.
-   *
-   * @param bool $onlyHrefs
-   *
-   * @return array|string
-   */
-  private function getPatterns($onlyHrefs = FALSE) {
-
-    $patterns = [];
-
-    $protos = '(https?|ftp|mailto)';
-    $letters = '\w';
-    $gunk = '\{\}/#~:.?+=&;%@!\,\-\|\(\)\*';
-    $punc = '.:?\-';
-    $any = "{$letters}{$gunk}{$punc}";
-    if ($onlyHrefs) {
-      $pattern = "\\bhref[ ]*=[ ]*([\"'])?(($protos:[$any]+?(?=[$punc]*[^$any]|$)))([\"'])?";
-    }
-    else {
-      $pattern = "\\b($protos:[$any]+?(?=[$punc]*[^$any]|$))";
-    }
-
-    $patterns[] = $pattern;
-    $patterns[] = '\\\\\{\w+\.\w+\\\\\}|\{\{\w+\.\w+\}\}';
-    $patterns[] = '\{\w+\.\w+\}';
-
-    $patterns = '{' . implode('|', $patterns) . '}imu';
-
-    return $patterns;
-  }
-
-  /**
    * Retrieve a ref to an array that holds the email and text templates for this email
    * assembles the complete template including the header and footer
    * that the user has uploaded or declared (if they have done that)
@@ -838,7 +793,6 @@ ORDER BY   civicrm_email.is_bulkmail DESC
   public static function getVerpAndUrls($job_id, $event_queue_id, $hash) {
     // create a skeleton object and set its properties that are required by getVerpAndUrlsAndHeaders()
     $bao = new CRM_Mailing_BAO_Mailing();
-    $bao->_domain = CRM_Core_BAO_Domain::getDomain();
     $bao->from_name = $bao->from_email = $bao->subject = '';
 
     // use $bao's instance method to get verp and urls
@@ -1878,6 +1832,7 @@ LEFT JOIN civicrm_mailing_group g ON g.mailing_id   = m.id
    * @param \Civi\Core\Event\PreEvent $event
    * @throws CRM_Core_Exception
    */
+  #[CiviEventListener(event: 'hook_civicrm_pre::{self}')]
   public static function self_hook_civicrm_pre(\Civi\Core\Event\PreEvent $event) {
     if ($event->action === 'create') {
       $params = &$event->params;

@@ -58,7 +58,7 @@ class ArrayHandler implements HandlerInterface
     private function parseKey($source)
     {
         list($key, $source) = $this->expressionParser->parse($source);
-        if (!is_integer($key) && !is_string($key)) {
+        if (!is_int($key) && !is_string($key)) {
             return $source->triggerError();
         }
         return array($key, $source);

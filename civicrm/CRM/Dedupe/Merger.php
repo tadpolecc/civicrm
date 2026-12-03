@@ -1105,10 +1105,7 @@ INNER JOIN  civicrm_membership membership2 ON membership1.membership_type_id = m
   public static function skipMerge($mainId, $otherId, &$migrationInfo, $mode = 'safe', &$conflicts = []) {
 
     $conflicts = self::getConflicts($migrationInfo, (int) $mainId, (int) $otherId, $mode)['conflicts'];
-    // A hook could have set skip_merge in order to alter merge behaviour.
-    // This is a something we might ideally deprecate since they really 'should'
-    // mess with the conflicts array instead.
-    return (bool) ($migrationData['skip_merge'] ?? !empty($conflicts));
+    return !empty($conflicts);
   }
 
   /**
@@ -1540,9 +1537,7 @@ INNER JOIN  civicrm_membership membership2 ON membership1.membership_type_id = m
       return FALSE;
     }
     // Encapsulate in a transaction to avoid half-merges.
-    $transaction = new CRM_Core_Transaction();
-
-    try {
+    CRM_Core_Transaction::create()->run(function () use ($mainId, $otherId, $migrationInfo, $checkPermissions) {
       $contactType = $migrationInfo['main_details']['contact_type'];
       $relTables = CRM_Dedupe_Merger::relTables();
       $submittedCustomFields = $moveTables = $tableOperations = $removeTables = [];
@@ -1653,14 +1648,7 @@ INNER JOIN  civicrm_membership membership2 ON membership1.membership_type_id = m
         $submitted['id'] = $mainId;
         self::updateContact($mainId, $submitted);
       }
-    }
-    catch (\Throwable $e) {
-      // Without an explicit rollback the transaction is committed when it
-      // goes out of scope, keeping whatever was moved before the failure.
-      $transaction->rollback()->commit();
-      throw $e;
-    }
-    $transaction->commit();
+    });
     CRM_Utils_Hook::post('merge', 'Contact', $mainId);
     self::createMergeActivities($mainId, $otherId);
 
@@ -2387,23 +2375,17 @@ INNER JOIN  civicrm_membership membership2 ON membership1.membership_type_id = m
       'checkPermissions' => FALSE,
       'select' => ['*', 'custom.*'],
     ];
+    if ($blockInfo['entity'] === 'Address') {
+      $searchParams['select'][] = 'display';
+    }
     $locationBlock = [];
     $values = civicrm_api4($blockInfo['entity'], 'get', $searchParams);
     if (count($values)) {
       $cnt = 0;
       foreach ($values as $value) {
         $locationBlock[$cnt] = $value;
-        // Fix address display
-        if ($blockInfo['entity'] == 'Address') {
-          // For performance avoid geocoding while merging https://issues.civicrm.org/jira/browse/CRM-21786
-          // we can expect existing geocode values to be retained.
-          $value['skip_geocode'] = TRUE;
-          CRM_Core_BAO_Address::fixAddress($value);
-          unset($value['skip_geocode']);
-          $locationBlock[$cnt]['display'] = CRM_Utils_Address::format($value);
-        }
         // Fix email display
-        elseif ($blockInfo['entity'] == 'Email') {
+        if ($blockInfo['entity'] == 'Email') {
           $locationBlock[$cnt]['display'] = CRM_Utils_Mail::format($value);
         }
 

@@ -538,17 +538,6 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
       }
     }
 
-    if (!empty($defaults['contribution_status_id']) && in_array(
-        CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $defaults['contribution_status_id']),
-        // Historically not 'Cancelled' hence not using CRM_Contribute_BAO_Contribution::isContributionStatusNegative.
-        ['Refunded', 'Chargeback']
-      )) {
-      $defaults['refund_trxn_id'] = CRM_Core_BAO_FinancialTrxn::getRefundTransactionTrxnID($this->_id);
-    }
-    else {
-      $defaults['refund_trxn_id'] = $defaults['trxn_id'] ?? NULL;
-    }
-
     if (!empty($defaults['contribution_status_id'])
       && ('Template' === CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $defaults['contribution_status_id']))) {
       if ($this->elementExists('contribution_status_id')) {
@@ -1093,7 +1082,7 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
     }
     //FIXME FOR NEW DATA FLOW http://wiki.civicrm.org/confluence/display/CRM/CiviAccounts+4.3+Data+Flow
     if (!empty($fields['fee_amount']) && !empty($fields['financial_type_id']) && $financialType = CRM_Contribute_BAO_Contribution::validateFinancialType($fields['financial_type_id'])) {
-      $errors['financial_type_id'] = ts("Financial Account of account relationship of 'Expense Account is' is not configured for Financial Type : ") . $financialType;
+      $errors['financial_type_id'] = ts("Financial Account of account relationship of 'Expense Account is' is not configured for Financial Type: %1", [1 => $financialType]);
     }
 
     // $trxn_id must be unique CRM-13919
@@ -1106,7 +1095,7 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
       }
       $tCnt = CRM_Core_DAO::singleValueQuery($query, $queryParams);
       if ($tCnt) {
-        $errors['trxn_id'] = ts('Transaction ID\'s must be unique. Transaction \'%1\' already exists in your database.', [1 => $fields['trxn_id']]);
+        $errors['trxn_id'] = ts("Transaction ID's must be unique. Transaction '%1' already exists in your database.", [1 => $fields['trxn_id']]);
       }
     }
     // CRM-16189
@@ -1239,7 +1228,6 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
     // so we copy stuff over to first_name etc.
     $paymentParams = $this->prepareParamsForPaymentProcessor($this->_params);
     $paymentParams['contactID'] = $contactID;
-    CRM_Core_Payment_Form::mapParams(NULL, $this->_params, $paymentParams, TRUE);
 
     $financialType = new CRM_Financial_DAO_FinancialType();
     $financialType->id = $params['financial_type_id'];
@@ -2108,7 +2096,7 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
       $previousStatus = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $this->_values['contribution_status_id'] ?? NULL);
       // process associated membership / participant, CRM-4395
       if ($this->getContributionID() && $this->getAction() & CRM_Core_Action::UPDATE
-        && in_array($previousStatus, ['Pending', 'Partially paid'], TRUE)
+        && in_array($previousStatus, ['Pending', 'In Progress', 'Partially paid'], TRUE)
         && 'Completed' === CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $this->getSubmittedValue('contribution_status_id'))) {
         // @todo make users use add payment form.
         civicrm_api3('Payment', 'create', [
@@ -2431,9 +2419,13 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
     }
 
     $statuses = CRM_Contribute_BAO_Contribution::buildOptions('contribution_status_id');
+    $previousContributionStatusID = (int) CRM_Utils_Array::key($this->getPreviousContributionStatus(), $statusNames);
 
     foreach ($statuses as $statusID => $label) {
-      if (!array_key_exists($statusID, $statusNames)) {
+      if (!array_key_exists($statusID, $statusNames)
+        || ((int) $statusID !== $previousContributionStatusID
+          && !CRM_Contribute_BAO_Contribution::isValidStatusTransition($previousContributionStatusID, (int) $statusID))
+      ) {
         unset($statuses[$statusID]);
       }
     }

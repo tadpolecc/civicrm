@@ -401,9 +401,7 @@ class Net_SMTP
             return true;
         }
 
-        // CRM-8744
-        $errorMessage = 'Invalid response code received from SMTP server while sending email.  This is often caused by a misconfiguration in Outbound Email settings. Please verify the settings at Administer CiviCRM >> Global Settings >> Outbound Email (SMTP).';
-        return PEAR::raiseError($errorMessage, $this->code, PEAR_ERROR_RETURN);
+        return PEAR::raiseError('Invalid response code received from server', $this->code);
     }
 
     /**
@@ -1152,7 +1150,7 @@ class Net_SMTP
      */
     protected function authOAuthBearer($uid, $token, $authz, $conn)
     {
-        $auth = base64_encode("n,a=$uid\1auth=$token\1\1");
+        $auth = base64_encode("n,a=$uid,\1auth=$token\1\1");
         return $this->authenticateOAuth('OAUTHBEARER', $auth, $authz, $conn);
     }
 

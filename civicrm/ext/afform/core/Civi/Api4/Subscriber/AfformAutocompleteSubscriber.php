@@ -15,33 +15,21 @@ use Civi\API\Exception\UnauthorizedException;
 use Civi\Core\Attribute\CiviEventListener;
 use CRM_Afform_ExtensionUtil as E;
 use Civi\Api4\SavedSearch;
-use Civi\Core\Service\AutoService;
 use Civi\Afform\FormDataModel;
 use Civi\Api4\Afform;
 use Civi\Api4\Generic\AutocompleteAction;
 use Civi\Api4\Utils\CoreUtil;
-use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
  * Preprocess api autocomplete requests
- * @service
- * @internal
  */
-class AfformAutocompleteSubscriber extends AutoService implements EventSubscriberInterface {
-
-  /**
-   * @return array
-   */
-  public static function getSubscribedEvents(): array {
-    return [
-      'civi.api.prepare' => ['onApiPrepare', 200],
-    ];
-  }
+class AfformAutocompleteSubscriber {
 
   /**
    * @param \Civi\API\Event\PrepareEvent $event
    *   API preparation event.
    */
+  #[CiviEventListener(event: 'civi.api.prepare', priority: 200)]
   public function onApiPrepare(\Civi\API\Event\PrepareEvent $event): void {
     $apiRequest = $event->getApiRequest();
     if (is_object($apiRequest) && is_a($apiRequest, 'Civi\Api4\Generic\AutocompleteAction')) {

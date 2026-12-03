@@ -50,23 +50,6 @@ class CRM_Event_Form_Registration_AdditionalParticipant extends CRM_Event_Form_R
   public $_contactId;
 
   /**
-   * Used within CRM_Event_Form_EventFees
-   *
-   * @var int
-   * @internal
-   */
-  public $_discountId;
-
-  /**
-   * Alias of $this->_additionalParticipantId,
-   * Used within CRM_Event_Form_EventFees
-   *
-   * @var int
-   * @internal
-   */
-  public $_pId;
-
-  /**
    * Get the active UFGroups (profiles) on this form
    * Many forms load one or more UFGroups (profiles).
    * This provides a standard function to retrieve the IDs of those profiles from the form
@@ -153,13 +136,10 @@ class CRM_Event_Form_Registration_AdditionalParticipant extends CRM_Event_Form_R
 
     //CRM-4320, setdefault additional participant values.
     if ($this->_allowConfirmation && $this->_additionalParticipantId) {
-      //hack to get set default from eventFees.php
-      $this->_discountId = $discountId;
-      $this->_pId = $this->_additionalParticipantId;
       $this->_contactId = CRM_Core_DAO::getFieldValue('CRM_Event_DAO_Participant', $this->_additionalParticipantId, 'contact_id');
 
       CRM_Event_BAO_Participant::formatFieldsAndSetProfileDefaults($this->_contactId, $this);
-      $participantDefaults = CRM_Event_Form_EventFees::setDefaultValues($this);
+      $participantDefaults = $this->setFeeDefaults();
       $participantDefaults = array_merge($this->_defaults, $participantDefaults);
       // use primary email address if billing email address is empty
       if (empty($this->_defaults["email-{$this->_bltID}"]) &&
@@ -321,11 +301,10 @@ class CRM_Event_Form_Registration_AdditionalParticipant extends CRM_Event_Form_R
         (!$this->_allowWaitlist && ($processedCnt + $pricesetFieldsCount) > $this->_availableRegistrations)
       ) {
 
-        $waitingMsg = ts('It looks like you are registering more participants then there are spaces available. All participants will be added to the waiting list. You will be notified if spaces become available.');
+        $waitingMsg = ts('It looks like you are registering more participants than there are spaces available. All participants will be added to the waiting list. You will be notified if spaces become available.');
         $confirmedMsg = ts('It looks like there are enough spaces in this event for your group (you will not be wait listed).');
         if ($this->_requireApproval) {
-          $waitingMsg = ts('It looks like you are now registering a group of %1 participants. The event has %2 available spaces (you will not be wait listed). Registration for this event requires approval. You will receive an email once your registration has been reviewed.');
-          $confirmedMsg = ts('It looks there are enough spaces in this event for your group (you will not be wait listed). Registration for this event requires approval. You will receive an email once your registration has been reviewed.');
+          $confirmedMsg = ts('It looks like there are enough spaces in this event for your group (you will not be wait listed). Registration for this event requires approval. You will receive an email once your registration has been reviewed.');
         }
 
         $this->assign('waitingMsg', $waitingMsg);
@@ -596,7 +575,7 @@ class CRM_Event_Form_Registration_AdditionalParticipant extends CRM_Event_Form_R
     return TRUE;
   }
 
-  protected function getParticipantIndex(): ?int {
+  protected function getParticipantIndex(): int {
     return (int) substr($this->_name, 12);
   }
 
@@ -618,7 +597,7 @@ class CRM_Event_Form_Registration_AdditionalParticipant extends CRM_Event_Form_R
 
     if (!$this->_allowConfirmation) {
       // check if the participant is already registered
-      $params['contact_id'] = CRM_Event_Form_Registration_Register::getRegistrationContactID($params, $this, TRUE);
+      $params['contact_id'] = $this->getRegistrationContactID($params, TRUE);
     }
 
     if (!empty($params['image_URL'])) {

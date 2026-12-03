@@ -9,6 +9,8 @@
  +--------------------------------------------------------------------+
  */
 
+use Civi\Core\Attribute\CiviEventListener;
+
 /**
  *
  * @package CRM
@@ -200,6 +202,7 @@ class CRM_Core_Permission {
     return $config->userPermissionClass->checkGroupRole($array);
   }
 
+  #[CiviEventListener(event: 'hook_civicrm_permission_check', priority: 1000)]
   public static function checkConstPermissions(\Civi\Core\Event\GenericHookEvent $e) {
     if ($e->permission === CRM_Core_Permission::ANY_AUTHENTICATED_CONTACT) {
       // For typical web-requests, we're just asking if there is a "logged in contact ID".
@@ -702,7 +705,7 @@ class CRM_Core_Permission {
    * @return array
    */
   public static function getCorePermissions() {
-    $prefix = ts('CiviCRM') . ': ';
+    $prefix = ts('CiviCRM:') . ' ';
     $permissions = [
       'add contacts' => [
         'label' => $prefix . ts('add contacts'),
@@ -1909,13 +1912,15 @@ class CRM_Core_Permission {
   /**
    * Formats permissions into a nested list for Select2
    *
-   * @param array $groups Permission Types
+   * @internal - signature may change
+   *
+   * @param array $condition Api4 WHERE expression
    *
    * @return array[]
    */
-  public static function getPermissionList(array $groups): array {
+  public static function getPermissionList(array $condition): array {
     $perms = \Civi\Api4\Permission::get(FALSE)
-      ->addWhere('group', 'IN', $groups)
+      ->setWhere([$condition])
       ->addWhere('is_active', '=', 1)
       ->setOrderBy(['title' => 'ASC'])
       ->execute();

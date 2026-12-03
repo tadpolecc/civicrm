@@ -14,6 +14,8 @@
  * @copyright CiviCRM LLC https://civicrm.org/licensing
  */
 use Civi\Api4\Contribution;
+use Civi\Api4\LineItem;
+use Civi\Api4\Order;
 use Civi\Api4\Payment;
 use Civi\Payment\Exception\PaymentProcessorException;
 
@@ -91,10 +93,6 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
     }
     $this->assign('hookDiscount', $this->_params[0]['discount'] ?? '');
     $this->preProcessExpress();
-
-    if ($this->isPaidEvent()) {
-      $this->_params[0]['invoiceID'] = $this->get('invoiceID');
-    }
     if (isset($this->_values['event']['confirm_title'])) {
       $this->setTitle($this->_values['event']['confirm_title']);
     }
@@ -248,7 +246,7 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
   public function buildQuickForm() {
     $this->assignToTemplate();
     // This use of the ts function uses the legacy interpolation of the button name to avoid translations having to be re-done.
-    $this->assign('verifyText', !$this->_totalAmount ? ts('Click <strong>%1</strong> to complete your registration.', [1 => ts('Register')]) : $this->getPaymentProcessorObject()->getText('eventContinueText', []));
+    $this->assign('verifyText', !$this->getOrderTotalAmount() ? ts('Click <strong>%1</strong> to complete your registration.', [1 => ts('Register')]) : $this->getPaymentProcessorObject()->getText('eventContinueText', []));
 
     if ($this->isPaidEvent() &&
       (isset($this->_params[0]['amount']) && is_numeric($this->_params[0]['amount'])) &&
@@ -264,7 +262,6 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
       $this->set('part', $participantDetails);
       $this->assign('amounts', $amountArray);
       $this->assign('totalAmount', $this->getOrderTotalAmount());
-      $this->set('totalAmount', $this->getOrderTotalAmount());
 
       $this->assign('showPaymentOnConfirm', $this->isShowPaymentOnConfirm());
       if ($this->isShowPaymentOnConfirm()) {
@@ -283,25 +280,16 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
       }
     }
 
-    if ($this->_priceSetId && !CRM_Core_DAO::getFieldValue('CRM_Price_DAO_PriceSet', $this->_priceSetId, 'is_quick_config')) {
-      $lineItemForTemplate = [];
-      if (!empty($this->_lineItem) && is_array($this->_lineItem)) {
-        foreach ($this->_lineItem as $key => $value) {
-          if (!empty($value) && $value !== 'skip') {
-            $lineItemForTemplate[$key] = $value;
-          }
-        }
-      }
-      if (!empty($lineItemForTemplate)) {
-        $this->assignLineItemsToTemplate($lineItemForTemplate);
-      }
+    if ($this->hasOrder() && !$this->isQuickConfig()) {
+      $order = $this->getOrder();
+      $this->assign('lineItem', [$order->getPriceSetID() => $order->getLineItems()]);
     }
 
     //display additional participants profile.
     self::assignProfiles($this);
 
     //consider total amount.
-    $this->assign('isAmountzero', $this->_totalAmount <= 0);
+    $this->assign('isAmountzero', $this->getOrderTotalAmount() <= 0);
 
     $this->addButtons([
       [
@@ -412,260 +400,68 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
    * @throws \CRM_Core_Exception
    */
   public function postProcess() {
-    $now = date('YmdHis');
-
-    $this->_params = $this->get('params');
-    $this->cleanMoneyFields($this->_params);
-
-    if (!empty($this->_params[0]['contact_id'])) {
-      // unclear when this would be set & whether it could be checked in getContactID.
-      // perhaps it relates to when cid is in the url
-      //@todo someone who knows add comments on the various contactIDs in this form
-      $contactID = $this->_params[0]['contact_id'];
-    }
-    else {
-      $contactID = $this->getContactID();
-    }
-
-    // if a discount has been applied, lets now deduct it from the amount
-    // and fix the fee level
-    if (!empty($this->_params[0]['discount']['applied'])) {
-      foreach ($this->_params as $k => $v) {
-        if (($this->_params[$k]['amount'] ?? NULL) > 0 && !empty($this->_params[$k]['discountAmount'])) {
-          $this->_params[$k]['amount'] -= $this->_params[$k]['discountAmount'];
-          $this->_params[$k]['amount_level'] .= ($this->_params[$k]['discountMessage'] ?? NULL);
-        }
-      }
-      $this->set('params', $this->_params);
-    }
-
-    // CRM-4320, lets build array of cancelled additional participant ids
-    // those are drop or skip by primary at the time of confirmation.
-    // get all in and then unset those we want to process.
-    $cancelledIds = $this->_additionalParticipantIds;
-
-    $params = $this->_params;
+    $contactID = $this->getRegistrationContactID($this->getSubmittedParticipantValues(), FALSE);
     if ($this->isPaidEvent()) {
+      // Used on thank you page, could be calculated there.
       $this->set('finalAmount', $this->_amount);
     }
-    $participantCount = [];
 
     if ($this->isShowPaymentOnConfirm()) {
       // Set the payment processor so that we can submit the payment
       $this->_paymentProcessor = CRM_Financial_BAO_PaymentProcessor::getPayment($this->getSubmittedValue('payment_processor_id'));
     }
 
-    //unset the skip participant from params.
-    //build the $participantCount array.
-    //maintain record for all participants.
-    foreach ($params as $participantNum => $participantRecord) {
-      if ($participantRecord === 'skip') {
-        unset($params[$participantNum]);
-        $participantCount[$participantNum] = 'skip';
-      }
-      elseif ($participantNum) {
-        $participantCount[$participantNum] = 'participant';
-      }
-      //lets get additional participant id to cancel.
-      if ($this->_allowConfirmation && is_array($cancelledIds)) {
-        $additionalId = $participantRecord['participant_id'] ?? NULL;
-        if ($additionalId && $key = array_search($additionalId, $cancelledIds)) {
-          unset($cancelledIds[$key]);
-        }
-      }
-      if ($this->isShowPaymentOnConfirm()) {
-        $params[$participantNum]['is_pay_later'] = $this->isPayLater();
-      }
-    }
+    $this->cancelParticipantsRemovedFromSubmission();
+    $this->deleteUncontributedLineItemsForParticipantsBeingAltered();
 
-    $payment = $registerByID = $contribution = NULL;
+    $payment = is_array($this->_paymentProcessor) ? $this->_paymentProcessor['object'] : NULL;
+    $contribution = NULL;
     $paymentObjError = ts('The system did not record payment details for this payment and so could not process the transaction. Please report this error to the site administrator.');
 
-    $fields = [];
-    foreach ($params as $participantNum => $participantRecord) {
-      CRM_Event_Form_Registration_Confirm::fixLocationFields($participantRecord, $fields, $this);
-
-      //Unset ContactID for additional participants and set RegisterBy Id.
-      if (empty($participantRecord['is_primary'])) {
-        $contactID = $participantRecord['contact_id'] ?? NULL;
-        $registerByID = $this->get('registerByID');
-        if ($registerByID) {
-          $participantRecord['registered_by_id'] = $registerByID;
-        }
+    $contacts = [];
+    foreach ($this->getSubmittedParticipantNumbers() as $participantNum) {
+      //Unset ContactID for additional participants.
+      if ($participantNum > 0) {
+        $contactID = $this->getParticipantValue('contact_id', $participantNum);
       }
-      else {
-        $participantRecord['amount'] = $this->_totalAmount;
-      }
-
-      $contactID = CRM_Event_Form_Registration_Confirm::updateContactFields($contactID, $participantRecord, $fields, $this);
-
-      // lets store the contactID in the session
-      // we dont store in userID in case the user is doing multiple
-      // transactions etc
-      // for things like tell a friend
-      if (!$this->getContactID() && !empty($participantRecord['is_primary'])) {
-        CRM_Core_Session::singleton()->set('transaction.userID', $contactID);
-      }
-
-      $participantRecord['description'] = ts('Online Event Registration: %1', [1 => $this->_values['event']['title']]);
-      $participantRecord['accountingCode'] = $this->_values['event']['accountingCode'] ?? NULL;
-
-      $pending = FALSE;
-      if ($this->_allowWaitlist || $this->_requireApproval) {
-        //get the participant statuses.
-        $waitingStatuses = CRM_Event_PseudoConstant::participantStatus(NULL, "class = 'Waiting'");
-        if ($this->_allowWaitlist) {
-          $participantRecord['participant_status_id'] = $participantRecord['participant_status'] = array_search('On waitlist', $waitingStatuses);
-        }
-        else {
-          $participantRecord['participant_status_id'] = $participantRecord['participant_status'] = array_search('Awaiting approval', $waitingStatuses);
-        }
-
-        //there might be case user selected pay later and
-        //now becomes part of run time waiting list.
-        $participantRecord['is_pay_later'] = FALSE;
-      }
-      elseif ($this->isPaidEvent()) {
-        // required only if paid event
-        if (is_array($this->_paymentProcessor)) {
-          $payment = $this->_paymentProcessor['object'];
-        }
-        if (!empty($this->_paymentProcessor) &&  $this->_paymentProcessor['object']->supports('preApproval')) {
-          $preApprovalParams = $this->_paymentProcessor['object']->getPreApprovalDetails($this->get('pre_approval_parameters'));
-          $participantRecord = array_merge($participantRecord, $preApprovalParams);
-        }
-
-        if (!empty($participantRecord['is_pay_later']) ||
-          $participantRecord['amount'] == 0 ||
-          // The concept of contributeMode is deprecated.
-          $this->getPaymentProcessorObject()->supports('noReturn')
-        ) {
-          if ($participantRecord['amount'] != 0) {
-            $pending = TRUE;
-            //get the participant statuses.
-            $pendingStatuses = CRM_Event_PseudoConstant::participantStatus(NULL, "class = 'Pending'");
-            $status = !empty($participantRecord['is_pay_later']) ? 'Pending from pay later' : 'Pending from incomplete transaction';
-            $participantRecord['participant_status_id'] = $participantRecord['participant_status'] = array_search($status, $pendingStatuses);
-          }
-        }
-        elseif (!empty($participantRecord['is_primary'])) {
-          CRM_Core_Payment_Form::mapParams(NULL, $participantRecord, $participantRecord, TRUE);
-          // payment email param can be empty for _bltID mapping
-          // thus provide mapping for it with a different email value
-          if (empty($participantRecord['email'])) {
-            $participantRecord['email'] = CRM_Utils_Array::valueByRegexKey('/^email-/', $participantRecord);
-          }
-        }
-        if ($participantRecord['amount'] != 0 && empty($participantRecord['is_pay_later'])) {
-          // The participant is saved before the payment is attempted, so they stay
-          // pending until the payment completes the order, which updates them to
-          // 'Registered'. If the payment fails they are not counted towards the
-          // event's capacity.
-          $participantRecord['participant_status_id'] = $participantRecord['participant_status'] = CRM_Core_PseudoConstant::getKey('CRM_Event_BAO_Participant', 'status_id', 'Pending from incomplete transaction');
-        }
-
-        $participantRecord['receive_date'] = $now;
-
-        if ($this->getLineItems() && !empty($participantRecord['is_primary']) &&
-          $this->isProcessRegistrationInRealTime()
-        ) {
-          // if paid event add a contribution record
-          //if primary participant contributing additional amount
-          //append (multiple participants) to its fee level. CRM-4196.
-          if (count($params) > 1) {
-            $participantRecord['amount_level'] .= ' ' . ts('(multiple participants)') . CRM_Core_DAO::VALUE_SEPARATOR;
-          }
-
-          //passing contribution id is already registered.
-          $contribution = $this->processContribution($participantRecord, $contactID);
-          $participantRecord['contributionID'] = $contribution->id;
-        }
-        $participantRecord['contactID'] = $contactID;
-      }
-
-      if (!empty($participantRecord['contributionID'])) {
-        $this->_values['contributionId'] = $participantRecord['contributionID'];
-      }
-
-      // CRM-11182 - Confirmation page might not be monetary
-      if ($this->isPaidEvent()) {
-        if (!$pending && !empty($participantRecord['is_primary']) &&
-          $this->isProcessRegistrationInRealTime()
-        ) {
-          $this->set('receiveDate', $participantRecord['receive_date'] ?? NULL);
-          $this->set('trxnId', $participantRecord['trxn_id'] ?? NULL);
-        }
-      }
-
-      $this->confirmPostProcess($contactID, $participantRecord, $participantNum);
+      $contactID = $this->saveContact($contactID, $participantNum);
+      $this->createCMSUser($participantNum, $contactID);
+      $contacts[$participantNum] = $contactID;
     }
 
-    //handle if no additional participant.
-    if (!$registerByID) {
-      $registerByID = $this->get('registerByID');
+    if (!($this->_allowWaitlist || $this->_requireApproval) && $this->isPaidEvent()
+      && $this->getLineItems() && $this->isProcessRegistrationInRealTime()
+    ) {
+      $contribution = $this->saveOrder($contacts);
     }
+    else {
+      foreach ($this->getSubmittedParticipantNumbers() as $participantNum) {
+        // add participant record
+        $participantID = $this->addParticipant($contacts[$participantNum], $participantNum);
+        foreach ($this->getLineItemsForParticipant($participantNum) as $lineItem) {
+          LineItem::create(FALSE)
+            ->setValues(['entity_table' => 'civicrm_participant', 'entity_id' => $participantID] + $lineItem)
+            ->execute();
+        }
+      }
+    }
+
+    $registerByID = $this->getPrimaryParticipantID();
+    $contributionID = $contribution->id ?? NULL;
 
     $this->set('participantIDs', $this->_participantIDS);
+    $this->set('contributionID', $contributionID);
+    $this->set('participantId', $this->_participantIDS[0]);
+    $this->_participantId = $this->_participantIDS[0];
 
-    // create line items, CRM-5313
-    if ($this->_priceSetId &&
-      !empty($this->_lineItem)
-    ) {
-      // take all processed participant ids.
-      $allParticipantIds = $this->_participantIDS;
-
-      // when participant re-walk wizard.
-      if ($this->_allowConfirmation &&
-        !empty($this->_additionalParticipantIds)
-      ) {
-        $allParticipantIds = array_merge([$registerByID], $this->_additionalParticipantIds);
-      }
-
-      foreach ($this->_lineItem as $key => $value) {
-        if ($value == 'skip') {
-          continue;
-        }
-        if ($entityId = $allParticipantIds[$key] ?? NULL) {
-          // do cleanup line  items if participant re-walking wizard.
-          if ($this->_allowConfirmation) {
-            CRM_Price_BAO_LineItem::deleteLineItems($entityId, 'civicrm_participant');
-          }
-          $lineItem[$this->_priceSetId] = $value;
-          CRM_Price_BAO_LineItem::processPriceSet($entityId, $lineItem, $contribution, 'civicrm_participant');
-        }
-      }
-    }
-
-    //update status and send mail to cancelled additional participants, CRM-4320
-    if ($this->_allowConfirmation && is_array($cancelledIds) && !empty($cancelledIds)) {
-      $cancelledId = array_search('Cancelled',
-        CRM_Event_PseudoConstant::participantStatus(NULL, "class = 'Negative'")
-      );
-      CRM_Event_BAO_Participant::transitionParticipants($cancelledIds, $cancelledId);
-    }
-
-    $primaryParticipant = $this->get('primaryParticipant');
-
-    if (empty($primaryParticipant['participantID'])) {
-      CRM_Core_Error::deprecatedFunctionWarning('This line is not logically reachable.');
-      $primaryParticipant['participantID'] = $registerByID;
-    }
-    //otherwise send mail Confirmation/Receipt
-    $primaryContactId = $this->get('primaryContactId');
     if ($this->getOrderTotalAmount() > 0 && !$this->isPayLater() && is_object($payment) && !$this->getPaymentProcessorObject()->supports('noReturn')) {
-      $participantRecord = $primaryParticipant;
-      // https://docs.civicrm.org/dev/en/latest/extensions/payment-processors/create/#getpaymentformfields
-      $participantRecord['contributionID'] = $contribution->id;
-      // If registering from waitlist participant_id is set but contact_id is not.
-      // We need a contact ID to process the payment so set the "primary" contact ID.
-      $participantRecord['contactID'] = $participantRecord['contact_id'] = $contactID;
       try {
-        [$result] = $this->processPayment($payment, $participantRecord);
+        [$result] = $this->processPayment($payment, ['contact_id' => $contactID]);
         if ($result['payment_status'] == 'Completed') {
           Payment::create(FALSE)
             ->setNotificationForPayment(FALSE)
             ->setNotificationForCompleteOrder(FALSE)
-            ->addValue('contribution_id', $contribution->id)
+            ->addValue('contribution_id', $contributionID)
             ->addValue('total_amount', $this->getOrder()->getTotalAmount())
             ->addValue('payment_processor_id', $this->getPaymentProcessorID())
             ->addValue('trxn_id', $result['trxn_id'])
@@ -677,16 +473,16 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
         }
       }
       catch (PaymentProcessorException $e) {
-        $this->handlePaymentFailure($contribution->id, $e);
+        $this->handlePaymentFailure($contributionID, $contacts[0], $e);
       }
     }
 
     // for Transfer checkout.
     // The concept of contributeMode is deprecated.
     if (($this->getPaymentProcessorObject()->supports('noReturn')
-      ) && empty($params[0]['is_pay_later']) &&
+      ) && !$this->isPayLater() &&
       $this->isProcessRegistrationInRealTime() &&
-      $this->_totalAmount > 0
+      $this->getOrderTotalAmount() > 0
     ) {
       // @todo - we pass a whole lot of parameters to the processor here that are not passed by contribution
       // pages / this page with other processor types / webforms / afforms etc. It was added in 2014 for one
@@ -694,67 +490,38 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
       // patterns and practices.
 
       //build an array of custom profile and assigning it to template
-      $customProfile = CRM_Event_BAO_Event::buildCustomProfile($registerByID, $this->_values, NULL, $this->isTest());
+      $customProfile = CRM_Event_BAO_Event::buildCustomProfile($registerByID, $this->_values);
       if (count($customProfile)) {
         // @todo - calculate this on the thank you page, where it is used rather than here & passing through.
         $this->set('customProfile', $customProfile);
       }
-
       // do a transfer only if a monetary payment greater than 0
-      if ($this->isPaidEvent() && $primaryParticipant) {
+      $primaryParticipant = [];
+      if ($this->isPaidEvent() && $this->getOrderTotalAmount() > 0) {
         if ($payment && is_object($payment)) {
           //CRM 14512 provide line items of all participants to payment gateway
-          $primaryContactId = $this->get('primaryContactId');
-
-          //build an array of cId/pId of participants
-          $additionalIDs = CRM_Event_BAO_Event::buildCustomProfile($registerByID, NULL, $primaryContactId, $this->isTest(), TRUE);
-
-          //need to copy, since we are unsetting on the way.
-          $copyParticipantCountLines = $participantCount;
-
           //lets carry all participant params w/ values.
-          foreach ($additionalIDs as $participantID => $contactId) {
-            $participantNum = $participantID;
-            if ($participantID == $registerByID) {
-              // This is the is primary participant.
-              $participantNum = 0;
-            }
-            else {
-              if ($participantNum = array_search('participant', $copyParticipantCountLines)) {
-                //if no participant found break.
-                if ($participantNum === NULL) {
-                  break;
-                }
-                //unset current participant so we don't check them again
-                unset($copyParticipantCountLines[$participantNum]);
-              }
-            }
-            // get values of line items
-            if ($this->_amount) {
-              $amount = [];
-              $amount[$participantNum]['label'] = preg_replace('//', '', $params[$participantNum]['amount_level']);
-              $amount[$participantNum]['amount'] = $params[$participantNum]['amount'];
-              $params[$participantNum]['amounts'] = $amount;
-            }
-
-            if (!empty($this->_lineItem)) {
-              $lineItems = $this->_lineItem;
-              $lineItem = [];
-              if ($lineItemValue = ($lineItems[$participantNum] ?? NULL)) {
-                $lineItem[] = $lineItemValue;
-              }
-              $params[$participantNum]['lineItem'] = $lineItem;
-            }
-
+          // @todo - this was all added before we started standardising our payment parameters.
+          // They are not consistent with our standards and are only set for redirect processors and only
+          // on this one form. We should notify & discontinue setting these.
+          foreach ($this->_participantIDS as $participantNum => $participantID) {
             //only add additional participants and not the primary participant as we already have that
             //added to $primaryParticipant so that this change doesn't break or require changes to
             //existing gateway implementations
-            $primaryParticipant['participants_info'][$participantID] = $params[$participantNum];
+            // @todo - this was all added before we started standardising our payment parameters.
+            // They are not consistent with our standards and are only set for redirect processors and only
+            // on this one form. We should notify & discontinue setting these.
+            $primaryParticipant['participants_info'][$participantID] = $this->getSubmittedParticipantValues($participantNum);
           }
 
           //get event custom field information
+          // @todo - this was all added before we started standardising our payment parameters.
+          // They are not consistent with our standards and are only set for redirect processors and only
+          // on this one form. We should notify & discontinue setting these.
           $groupTree = CRM_Core_BAO_CustomGroup::getTree('Event', NULL, $this->getEventID(), 0, $this->_values['event']['event_type_id']);
           $primaryParticipant['eventCustomFields'] = $groupTree;
+          $primaryParticipant['line_item'] = $this->getLineItems();
+          $primaryParticipant['amounts'] = ['amount_level' => $this->getAmountLevelForParticipant(0), 'amount' => $this->getFeeAmountForParticipant(0)];
 
           // call postprocess hook before leaving
           $this->postProcessHook();
@@ -763,7 +530,7 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
             $this->processPayment($payment, $primaryParticipant);
           }
           catch (PaymentProcessorException $e) {
-            $this->handlePaymentFailure($contribution->id ?? NULL, $e);
+            $this->handlePaymentFailure($contributionID, $contacts[0], $e);
           }
         }
         else {
@@ -772,135 +539,35 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
       }
     }
     else {
-
-      //build an array of cId/pId of participants
-      // @todo - don't call buildCustomProfile to get additionalParticipants.
-      // CRM_Event_BAO_Participant::getAdditionalParticipantIds is a better fit.
-      $additionalIDs = CRM_Event_BAO_Event::buildCustomProfile($registerByID,
-        NULL, $primaryContactId, $this->isTest(),
-        TRUE
-      );
       //let's send mails to all with meaningful text, CRM-4320.
       $this->assign('isRequireApproval', $this->_requireApproval);
 
-      //need to copy, since we are unsetting on the way.
-      $copyParticipantCount = $participantCount;
-
       //let's carry all participant params w/ values.
-      foreach ($additionalIDs as $participantID => $contactId) {
-        $participantNum = NULL;
-        if ($participantID == $registerByID) {
-          $participantNum = 0;
-        }
-        else {
-          if ($participantNum = array_search('participant', $copyParticipantCount)) {
-            unset($copyParticipantCount[$participantNum]);
-          }
-        }
-        if ($participantNum === NULL) {
-          break;
-        }
-
+      foreach ($this->_participantIDS as $participantNum => $participantID) {
         //carry the participant submitted values.
-        $this->_values['params'][$participantID] = $params[$participantNum];
+        $this->_values['params'][$participantID] = $this->getSubmittedParticipantValues($participantNum);
       }
 
-      foreach ($additionalIDs as $participantID => $contactId) {
-        $participantNum = 0;
-        if ($participantID == $registerByID) {
-          //build an array of custom profile and assigning it to template.
-          $customProfile = CRM_Event_BAO_Event::buildCustomProfile($participantID, $this->_values, NULL, $this->isTest());
+      $customProfile = CRM_Event_BAO_Event::buildCustomProfile($this->getParticipantID(), $this->_values);
 
-          if (count($customProfile)) {
-            // @todo - calculate this on the thank you page, where it is used rather than here & passing through.
-            $this->set('customProfile', $customProfile);
-          }
-        }
-        else {
-          //take the Additional participant number.
-          if ($participantNum = array_search('participant', $participantCount)) {
-            unset($participantCount[$participantNum]);
-          }
-          // Change $this->_values['participant'] to include additional participant values
-          $ids = $participantValues = [];
-          $participantParams = ['id' => $participantID];
-          CRM_Event_BAO_Participant::getValues($participantParams, $participantValues, $ids);
-          $this->_values['participant'] = $participantValues[$participantID];
-        }
-
+      if (count($customProfile)) {
+        // @todo - calculate this on the thank you page, where it is used rather than here & passing through.
+        $this->set('customProfile', $customProfile);
+      }
+      foreach ($this->_participantIDS as $participantNum => $participantID) {
         //pass these variables since these are run time calculated.
         $this->_values['params']['isRequireApproval'] = $this->_requireApproval;
 
         //send mail to primary as well as additional participants.
-        CRM_Event_BAO_Event::sendMail($contactId, $this->_values, $participantID, $this->isTest());
-        if (!empty($contribution)) {
+        CRM_Event_BAO_Event::sendMail(NULL, $this->_values, $participantID, $this->isTest());
+        if ($contributionID) {
           Contribution::update(FALSE)
-            ->addWhere('id', '=', $contribution->id)
+            ->addWhere('id', '=', $contributionID)
             ->addValue('receipt_date', 'now')
             ->execute();
         }
       }
     }
-  }
-
-  /**
-   * Process the contribution.
-   *
-   * @param array $params
-   * @param int $contactID
-   *
-   * @return \CRM_Contribute_BAO_Contribution
-   *
-   * @throws \CRM_Core_Exception
-   */
-  private function processContribution($params, $contactID): CRM_Contribute_BAO_Contribution {
-    // Note this used to be shared with the backoffice form & no longer is, some code may no longer be required.
-    $transaction = new CRM_Core_Transaction();
-
-    $now = date('YmdHis');
-
-    // @todo - this should come from the order
-    $financialTypeID = !empty($this->getEventValue('financial_type_id')) ? $this->getEventValue('financial_type_id') : $params['financial_type_id'];
-
-    $contribParams = [
-      'contact_id' => $contactID,
-      'financial_type_id' => $financialTypeID,
-      'receive_date' => $now,
-      'total_amount' => $this->getOrder()->getTotalAmount(),
-      'tax_amount' => $this->getOrderTotalTaxAmount(),
-      'amount_level' => $params['amount_level'],
-      'invoice_id' => $params['invoiceID'],
-      'currency' => $this->getCurrency(),
-      'source' => !empty($params['participant_source']) ? $params['participant_source'] : $params['description'],
-      'is_pay_later' => $params['is_pay_later'] ?? 0,
-      'campaign_id' => $this->getCampaignID(0),
-      'card_type_id' => $this->getCardTypeID(),
-      'pan_truncation' => $this->getPanTruncation(),
-      // The ternary is probably redundant - paymentProcessor should always be set.
-      // For pay-later contributions it will be the pay-later processor.
-      'payment_processor' => $this->_paymentProcessor ? $this->_paymentProcessor['id'] : NULL,
-      'payment_instrument_id' => $this->_paymentProcessor ? $this->_paymentProcessor['payment_instrument_id'] : NULL,
-      'revenue_recognition_date' => $this->getRevenueRecognitionDate(),
-    ];
-
-    $contribParams['contribution_status_id'] = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id',
-      $contribParams['total_amount'] == 0 ? 'Completed' : 'Pending'
-    );
-
-    $contribParams['is_test'] = $this->isTest();
-
-    $contribParams['address_id'] = CRM_Contribute_BAO_Contribution::createAddress($params);
-
-    $contribParams['skipLineItem'] = 1;
-    $contribParams['skipCleanMoney'] = 1;
-    // create contribution record
-    $contribution = CRM_Contribute_BAO_Contribution::add($contribParams);
-    // CRM-11124
-    CRM_Event_BAO_Participant::createDiscountTrxn($this->getEventID(), $contribParams, '', CRM_Price_BAO_PriceSet::parseFirstPriceSetValueIDFromParams($params));
-
-    $transaction->commit();
-
-    return $contribution;
   }
 
   protected function getPanTruncation(): string {
@@ -948,8 +615,11 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
    * @param array $params
    * @param array $fields
    * @param CRM_Event_Form_Registration|CRM_Event_Form_Registration_Confirm $form
+   *
+   * @deprecated since 6.21 will be removed around 6.30
    */
   public static function fixLocationFields(&$params, &$fields, &$form) {
+    CRM_Core_Error::deprecatedFunctionWarning(NULL);
     if (!empty($form->_fields)) {
       foreach ($form->_fields as $name => $dontCare) {
         $fields[$name] = 1;
@@ -1003,11 +673,13 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
    * @param array $fields
    * @param CRM_Event_Form_Registration|CRM_Event_Form_Registration_Confirm $form
    *
+   * @deprecated since 6.21 will be removed around 6.30
    * @return int
    */
   public static function updateContactFields($contactID, $params, $fields, &$form) {
     //add the contact to group, if add to group is selected for a
     //particular uf group
+    CRM_Core_Error::deprecatedFunctionWarning(NULL);
 
     // get the add to groups
     $addToGroups = [];
@@ -1199,8 +871,27 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
    * @throws \Civi\Payment\Exception\PaymentProcessorException
    */
   private function processPayment(\CRM_Core_Payment $payment, array $value): array {
+    // https://docs.civicrm.org/dev/en/latest/extensions/payment-processors/create/#getpaymentformfields
+    $value += $this->getSubmittedParticipantValues();
+    $value['amount'] = $this->getOrderTotalAmount();
+    // required only if paid event
+    if (!empty($this->_paymentProcessor) &&  $this->_paymentProcessor['object']->supports('preApproval')) {
+      $preApprovalParams = $this->_paymentProcessor['object']->getPreApprovalDetails($this->get('pre_approval_parameters'));
+      $value = array_merge($value, $preApprovalParams);
+    }
+    CRM_Core_Payment_Form::mapParams(NULL, $value, $value, TRUE);
+    // payment email param can be empty for _bltID mapping
+    // thus provide mapping for it with a different email value
+    if (empty($value['email'])) {
+      $value['email'] = CRM_Utils_Array::valueByRegexKey('/^email-/', $value);
+    }
     $params = $this->prepareParamsForPaymentProcessor($value);
     $params['eventID'] = $this->getEventID();
+    $params['contributionID'] = $this->getContributionID();
+    $params['participantID'] = $this->getParticipantID();
+    $params['amount'] = $this->getOrderTotalAmount();
+    $params['invoiceID'] = $this->getInvoiceID();
+    $params['currency'] = $this->getCurrency();
     $doPaymentResult = $payment->doPayment($params, 'event');
     return [$doPaymentResult, $value];
   }
@@ -1212,12 +903,14 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
    * still pending, so they do not count towards the event's capacity.
    *
    * @param int|null $contributionID
+   * @param int $contactID
+   *   The primary participant's contact.
    * @param \Civi\Payment\Exception\PaymentProcessorException $e
    */
-  private function handlePaymentFailure(?int $contributionID, PaymentProcessorException $e): void {
+  private function handlePaymentFailure(?int $contributionID, int $contactID, PaymentProcessorException $e): void {
     Civi::log()->error('Payment processor exception: ' . $e->getMessage());
     if ($contributionID) {
-      CRM_Contribute_BAO_Contribution::failPayment($contributionID, (int) $this->get('primaryContactId'), $e->getMessage());
+      CRM_Contribute_BAO_Contribution::failPayment($contributionID, $contactID, $e->getMessage());
     }
     CRM_Core_Session::singleton()->setStatus($e->getMessage());
     CRM_Utils_System::redirect(CRM_Utils_System::url('civicrm/event/register', "id={$this->getEventID()}"));
@@ -1337,6 +1030,120 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
       }
     }
     return $amountArray;
+  }
+
+  /**
+   * Cancel any additional participant dropped from the submission since it
+   * was first saved - CRM-4320.
+   *
+   * Reachable by resuming a Pending registration via the participantId URL
+   * param (pay-later/incomplete-transaction, or requires-approval) - that
+   * re-walks Register through to Confirm with $_allowConfirmation set, and
+   * Registration::preProcess() populates $_additionalParticipantIds from
+   * the additional participants already on that registration. Any of
+   * those ids not matched to an existing participant_id in this
+   * resubmission has been dropped (via the 'Skip Participant' button, or
+   * simply submitting fewer additional participants than before) and must
+   * be transitioned to Cancelled.
+   *
+   * @throws \CRM_Core_Exception
+   */
+  public function cancelParticipantsRemovedFromSubmission(): void {
+    $cancelledIds = $this->_additionalParticipantIds;
+    if ($this->_allowConfirmation && is_array($cancelledIds)) {
+      foreach ($this->getSubmittedParticipantNumbers() as $participantNum) {
+        $additionalId = $this->getExistingParticipantID($participantNum);
+        if ($additionalId && $key = array_search($additionalId, $cancelledIds)) {
+          unset($cancelledIds[$key]);
+        }
+      }
+    }
+    //update status and send mail to cancelled additional participants, CRM-4320
+    if ($this->_allowConfirmation && is_array($cancelledIds) && !empty($cancelledIds)) {
+      $cancelledId = array_search('Cancelled',
+        CRM_Event_PseudoConstant::participantStatus(NULL, "class = 'Negative'")
+      );
+      CRM_Event_BAO_Participant::transitionParticipants($cancelledIds, $cancelledId);
+    }
+  }
+
+  /**
+   * Clear out any line item left over from an earlier, abandoned attempt
+   * at confirming this same registration, for every participant already
+   * on record (i.e. this is a resume, not a fresh registration).
+   *
+   * Only a line item with no contribution_id is safe to delete - one is
+   * only ever created without a contribution_id when no payment is involved
+   * (or something went wrong...).
+   *
+   * @throws \CRM_Core_Exception
+   */
+  protected function deleteUncontributedLineItemsForParticipantsBeingAltered(): void {
+    $existingParticipantIds = [];
+    foreach ($this->getSubmittedParticipantNumbers() as $participantNum) {
+      $existingParticipantID = $this->getExistingParticipantID($participantNum);
+      if ($existingParticipantID) {
+        $existingParticipantIds[] = $existingParticipantID;
+      }
+    }
+    if ($existingParticipantIds) {
+      LineItem::delete(FALSE)
+        ->addWhere('contribution_id', 'IS NULL')
+        ->addWhere('entity_id', 'IN', $existingParticipantIds)
+        ->addWhere('entity_table', '=', 'civicrm_participant')
+        ->execute();
+    }
+  }
+
+  /**
+   * @param array $contacts
+   *
+   * @return \CRM_Contribute_BAO_Contribution
+   * @throws \CRM_Core_Exception
+   */
+  private function saveOrder(array $contacts): CRM_Contribute_BAO_Contribution {
+    $financialTypeID = !empty($this->getEventValue('financial_type_id')) ? $this->getEventValue('financial_type_id') : $this->getOrder()->getFinancialTypeID();
+
+    $order = Order::create(FALSE)->setContributionValues([
+      'contact_id' => $contacts[0],
+      'financial_type_id' => $financialTypeID,
+      'receive_date' => date('YmdHis'),
+      'tax_amount' => $this->getOrderTotalTaxAmount(),
+      'amount_level' => $this->getAmountLevelForParticipant(0),
+      'invoice_id' => $this->getInvoiceID(),
+      'currency' => $this->getCurrency(),
+      'source' => $this->getSource(0),
+      'is_pay_later' => $this->isPayLater(),
+      'campaign_id' => $this->getCampaignID(0),
+      'card_type_id' => $this->getCardTypeID(),
+      'pan_truncation' => $this->getPanTruncation(),
+      // The ternary is probably redundant - paymentProcessor should always be set.
+      // For pay-later contributions it will be the pay-later processor.
+      'payment_processor' => $this->_paymentProcessor ? $this->_paymentProcessor['id'] : NULL,
+      'payment_instrument_id' => $this->_paymentProcessor ? $this->_paymentProcessor['payment_instrument_id'] : NULL,
+      'revenue_recognition_date' => $this->getRevenueRecognitionDate(),
+      'is_test' => $this->isTest(),
+      'address_id' => CRM_Contribute_BAO_Contribution::createAddress($this->getSubmittedParticipantValues()),
+    ]);
+
+    // if paid event add a contribution record
+    // Note this used to be shared with the backoffice form & no longer is, some code may no longer be required.
+    $transaction = new CRM_Core_Transaction();
+
+    foreach ($this->getSubmittedParticipantNumbers() as $participantNum) {
+      // add participant record
+      $participantID = $this->addParticipant($contacts[$participantNum], $participantNum);
+      foreach ($this->getLineItemsForParticipant($participantNum) as $lineItem) {
+        $lineItem['entity_table'] = 'civicrm_participant';
+        $lineItem['entity_id'] = $participantID;
+        $order->addLineItem($lineItem);
+      }
+    }
+
+    $contribution = CRM_Contribute_BAO_Contribution::findById((int) $order->execute()->single()['id']);
+
+    $transaction->commit();
+    return $contribution;
   }
 
   /**
