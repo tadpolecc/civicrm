@@ -3,7 +3,7 @@
         'name' => 'civicrm/civicrm-core',
         'pretty_version' => '6.21.x-dev',
         'version' => '6.21.9999999.9999999-dev',
-        'reference' => 'a540a6a45316a31b6293567a98b93c66debd26c6',
+        'reference' => '0d4b48aca21e03cb11916b3a4ddca9a4ef4ed958',
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -49,7 +49,7 @@
         'civicrm/civicrm-core' => array(
             'pretty_version' => '6.21.x-dev',
             'version' => '6.21.9999999.9999999-dev',
-            'reference' => 'a540a6a45316a31b6293567a98b93c66debd26c6',
+            'reference' => '0d4b48aca21e03cb11916b3a4ddca9a4ef4ed958',
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

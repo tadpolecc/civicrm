@@ -456,8 +456,8 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
 
     if ($this->getOrderTotalAmount() > 0 && !$this->isPayLater() && is_object($payment) && !$this->getPaymentProcessorObject()->supports('noReturn')) {
       try {
-        [$result] = $this->processPayment($payment, ['contact_id' => $contactID]);
-        if ($result['payment_status'] == 'Completed') {
+        [$result] = $this->processPayment($payment, []);
+        if ($payment->getPaymentStatusFromResult($result) === 'Completed') {
           Payment::create(FALSE)
             ->setNotificationForPayment(FALSE)
             ->setNotificationForCompleteOrder(FALSE)
@@ -891,7 +891,9 @@ class CRM_Event_Form_Registration_Confirm extends CRM_Event_Form_Registration {
     $params['participantID'] = $this->getParticipantID();
     $params['amount'] = $this->getOrderTotalAmount();
     $params['invoiceID'] = $this->getInvoiceID();
-    $params['currency'] = $this->getCurrency();
+    $params['currency'] = $params['currencyID'] = $this->getCurrency();
+    $params['contactID'] = $params['contact_id'] = $this->getParticipantValue('contact_id');
+    $params['description'] = ts('Online Event Registration: %1', [1 => $this->getEventValue('title')]);
     $doPaymentResult = $payment->doPayment($params, 'event');
     return [$doPaymentResult, $value];
   }

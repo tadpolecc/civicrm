@@ -86,7 +86,7 @@ class CRM_Contribute_Form_Contribution_Confirm extends CRM_Contribute_Form_Contr
       ] + $this->getBasePaymentParams() + $this->prepareParamsForPaymentProcessor($this->getSubmittedValues());
       $payment = Civi\Payment\System::singleton()->getById($this->getPaymentProcessorID());
       $result = $payment->doPayment($paymentParams);
-      if ($result['payment_status'] == 'Completed') {
+      if ($payment->getPaymentStatusFromResult($result) === 'Completed') {
         Payment::create(FALSE)
           ->addValue('contribution_id', $this->getExistingContributionID())
           ->addValue('total_amount', $this->getSubmittedValue('total_amount'))
@@ -239,9 +239,11 @@ class CRM_Contribute_Form_Contribution_Confirm extends CRM_Contribute_Form_Contr
    *
    * That dropdown value is also meaningless when the contact instead chose
    * 'Enter a new organization' (`org_option`) - the browser submits it
-   * either way, but it wasn't a real choice, so in that case this returns
-   * whichever organization `processOnBehalfOrganization()` resolved or
-   * created instead.
+   * either way, but it wasn't a real choice.
+   *
+   * Once `processOnBehalfOrganization()` has resolved the organization -
+   * matched by dedupe or newly created - that is the answer. This covers
+   * anonymous and unpermissioned submitters, who get no dropdown at all.
    *
    * @return int|null
    */
@@ -254,7 +256,7 @@ class CRM_Contribute_Form_Contribution_Confirm extends CRM_Contribute_Form_Contr
     if (!$isForOrganization) {
       return NULL;
     }
-    if ($this->getSubmittedValue('org_option')) {
+    if ($this->onBehalfOrganizationID || $this->getSubmittedValue('org_option')) {
       return $this->onBehalfOrganizationID;
     }
     return $this->getSubmittedValue('onbehalfof_id');
